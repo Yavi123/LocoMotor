@@ -7,9 +7,9 @@
 
 
 LocoMotor::Transform::Transform() {
-	_position = LMVector3();
-	_direction = LMQuaternion();
-	_scale = LMVector3(1, 1, 1);
+	_position = Vector3();
+	_direction = Quaternion();
+	_scale = Vector3(1.f, 1.f, 1.f);
 }
 
 LocoMotor::Transform::~Transform() {}
@@ -25,20 +25,20 @@ bool LocoMotor::Transform::setParameters(ComponentMap& params) {
 
 	for (const auto& pair : params) {
 		if (pair.first == "pos" || pair.first == "position") {
-			_position = LMVector3::stringToVector(pair.second);
+			_position = Vector3::stringToVector(pair.second);
 		}
 		else if (pair.first == "rot" || pair.first == "rotation") {
-			_direction = LMVector3::stringToVector(pair.second).asRotToQuaternion();
+			_direction = Vector3::stringToVector(pair.second).asRotToQuaternion();
 			_direction.normalize();
 		}
 		else if (pair.first == "size" || pair.first == "scale") {
-			_scale = LMVector3::stringToVector(pair.second);
+			_scale = Vector3::stringToVector(pair.second);
 		}
 	}
 	return true;
 }
 
-void LocoMotor::Transform::initRuntime(LMVector3 initPos, LMVector3 initRot, LMVector3 initScale) {
+void LocoMotor::Transform::initRuntime(Vector3 initPos, Vector3 initRot, Vector3 initScale) {
 	//_gameObject->registerTransform(this);
 
 	_position = initPos;
@@ -52,31 +52,31 @@ void LocoMotor::Transform::start() {
 void LocoMotor::Transform::update(const float dt) {}
 
 
-LocoMotor::LMVector3 LocoMotor::Transform::getPosition() {
+LocoMotor::Vector3 LocoMotor::Transform::getPosition() const {
 	return _position;
 }
 
-void LocoMotor::Transform::setPosition(const LMVector3& newPosition) {
+void LocoMotor::Transform::setPosition(const Vector3& newPosition) {
 
 	//Sets Position In World Coordinates
 	_position = newPosition;
 }
 
 //GETTERS
-LocoMotor::LMQuaternion LocoMotor::Transform::getRotation(){
+LocoMotor::Quaternion LocoMotor::Transform::getRotation() const {
 	return _direction;
 }
-LocoMotor::LMVector3 LocoMotor::Transform::getEulerRotation() {
+LocoMotor::Vector3 LocoMotor::Transform::getEulerRotation() const {
 	return _direction.toEuler();
 }
 
 //SET ROTATIONS
 
-void LocoMotor::Transform::setRotationWithVector(const LMVector3& newRotation) {
+void LocoMotor::Transform::setRotationWithVector(const Vector3& newRotation) {
 	setRotation(newRotation.asRotToQuaternion());
 }
 
-void LocoMotor::Transform::setRotation(const LMQuaternion& newRotation) {
+void LocoMotor::Transform::setRotation(const Quaternion& newRotation) {
 
 
 	// Si alguno de los valores no es valido, no realizar la operacion
@@ -89,21 +89,21 @@ void LocoMotor::Transform::setRotation(const LMQuaternion& newRotation) {
 
 
 
-LocoMotor::LMVector3 LocoMotor::Transform::getSize() {
+LocoMotor::Vector3 LocoMotor::Transform::getSize() const {
 	return _scale;
 }
 
-void LocoMotor::Transform::setSize(const LMVector3& newSize) {
+void LocoMotor::Transform::setSize(const Vector3& newSize) {
 	_scale = newSize;
 }
 
-void LocoMotor::Transform::setUpwards(const LMVector3& newUpward) {
+void LocoMotor::Transform::setUpwards(const Vector3& newUpward) {
 	float angle = getRotation().up().angle(newUpward);
 	if (angle == 0.f) return;
 
-	LMVector3 v1 = getRotation().up();
-	LMVector3 v2 = newUpward;
-	LMVector3 axis = LMVector3(
+	Vector3 v1 = getRotation().up();
+	Vector3 v2 = newUpward;
+	Vector3 axis = Vector3(
 		v1.getY() * v2.getZ() - v1.getZ() * v2.getY(),
 		v1.getZ() * v2.getX() - v1.getX() * v2.getZ(),
 		v1.getX() * v2.getY() - v1.getY() * v2.getX());
@@ -112,29 +112,47 @@ void LocoMotor::Transform::setUpwards(const LMVector3& newUpward) {
 }
 
 
-void LocoMotor::Transform::setForward(const LMVector3& newForward) {
+void LocoMotor::Transform::setForward(const Vector3& newForward) {
 	float angle = getRotation().forward().angle(newForward);
 	if (angle == 0.f) return;
 
-	LMVector3 v1 = getRotation().forward();
-	LMVector3 v2 = newForward;
-	LMVector3 axis = LMVector3(
+	Vector3 v1 = getRotation().forward();
+	Vector3 v2 = newForward;
+	Vector3 axis = Vector3(
 		v1.getY() * v2.getZ() - v1.getZ() * v2.getY(),
 		v1.getZ() * v2.getX() - v1.getX() * v2.getZ(),
 		v1.getX() * v2.getY() - v1.getY() * v2.getX());
 
 	setRotation(getRotation().rotate(axis, angle));
 }
+void LocoMotor::Transform::lookAt(const Vector3& target) {
+	Vector3 position = getPosition();
 
+	Vector3 forward = target - position;
 
-void LocoMotor::Transform::lookAt(const LMVector3& lookPos) {
-	LMVector3 newForward = lookPos - getPosition();
-	setForward(newForward);
+	// Remove vertical component to preserve Y-up
+	forward.setY(0.0f);
+
+	// If target is directly above/below, do nothing
+	if (forward.magnitude() < 0.0001f)
+		return;
+
+	forward.normalize();
+
+	Vector3 worldUp(0.f, 1.f, 0.f);
+
+	// Build orthonormal basis
+	Vector3 right = worldUp.cross(forward);
+	right.normalize();
+	Vector3 up = forward.cross(right); // will be (0,1,0)
+
+	Quaternion q = Quaternion::fromAxes(right, up, forward);
+	setRotation(q);
 }
 
 
-void LocoMotor::Transform::lookAt(const LMVector3& lookPos, const LMVector3& up) {
-	setUpwards(up);
-	LMVector3 newForward = lookPos - getPosition();
+void LocoMotor::Transform::lookAtWUp(const Vector3& lookPos, const Vector3& up) {
+	Vector3 newForward = lookPos - getPosition();
 	setForward(newForward);
+	setUpwards(up);
 }

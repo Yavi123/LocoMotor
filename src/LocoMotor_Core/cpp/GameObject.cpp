@@ -13,6 +13,7 @@ LocoMotor::Component* LocoMotor::GameObject::addComponent(const std::string& nam
 		Component* comp = factory->createComponent(name);
 		if (comp == nullptr) {
 			comp = factory->createComponent("LuaBehaviour");
+			comp->init(this, true);
 			auto params = ComponentMap();
 			params.push_back({ "scriptName", name });
 			try {
@@ -238,6 +239,25 @@ void LocoMotor::GameObject::fixedUpdate() {
 	}
 }
 
+void LocoMotor::GameObject::sendMessage(const std::string& m) {
+
+	for (auto& pair : _components) {
+		Component* cmp = pair.second;
+		try {
+			cmp->receiveMessage(m);
+		}
+		catch (const std::exception& ex) {
+			printError("sendMessage", ex.what());
+		}
+		catch (const std::string& ex) {
+			printError("sendMessage", ex);
+		}
+		catch (...) {
+			printError("sendMessage", "non std exception :)");
+		}
+	}
+}
+
 void LocoMotor::GameObject::init(LocoMotor::Scene* scene, bool active) {
 	_scene = scene;
 	_active = active;
@@ -276,7 +296,7 @@ void LocoMotor::GameObject::printError(const std::string& method, const std::str
 		std::cerr << "\033[1;31m" << "Exception while executing '" << method << "':" << error << "\033[0m" << std::endl;
 }
 
-std::string LocoMotor::GameObject::getName() {
+std::string LocoMotor::GameObject::getName() const {
 	return _gobjName;
 }
 

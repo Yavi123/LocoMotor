@@ -5,6 +5,9 @@
 #include <OgreMaterialManager.h>
 #include <OgreSceneManager.h>
 #include <OgreStaticGeometry.h>
+#include <LMVector.h>
+#include <OgreSubEntity.h>
+#include <OgreTechnique.h>
 
 #include "GameObject.h"
 #include "Transform.h"
@@ -13,10 +16,10 @@
 
 LocoMotor::MeshRenderer::MeshRenderer() {
 	_src = "";
-	_mat = "";
 	_mesh = nullptr;
 	_setStatic = false;
 	isSelfVisible = true;
+	_material = nullptr;
 	_node = nullptr;
 
 	currentAnimation = nullptr;
@@ -24,6 +27,10 @@ LocoMotor::MeshRenderer::MeshRenderer() {
 }
 
 LocoMotor::MeshRenderer::~MeshRenderer() {
+	if (_material != nullptr) {
+		Ogre::MaterialManager::getSingletonPtr()->remove(_material->getName());
+	}
+	Graphics::GraphicsManager::GetInstance()->destroyNode(_node->getName());
 }
 
 bool LocoMotor::MeshRenderer::setParameters(ComponentMap& params) {
@@ -137,7 +144,7 @@ void LocoMotor::MeshRenderer::update(float dt) {
 		_setStatic = false;
 	}
 
-	LMVector3 pos = _gameObject->getComponent<Transform>()->getPosition();
+	Vector3 pos = _gameObject->getComponent<Transform>()->getPosition();
 	_node->setPosition(pos.getX(), pos.getY(), pos.getZ());
 
 	Ogre::Quaternion quat = Ogre::Quaternion();
@@ -147,7 +154,7 @@ void LocoMotor::MeshRenderer::update(float dt) {
 	quat.z = _gameObject->getComponent<Transform>()->getRotation().getZ();
 	_node->setOrientation(quat);
 
-	LMVector3 size = _gameObject->getComponent<Transform>()->getSize();
+	Vector3 size = _gameObject->getComponent<Transform>()->getSize();
 	_node->setScale(size.getX(), size.getY(), size.getZ());
 }
 
@@ -157,15 +164,36 @@ void LocoMotor::MeshRenderer::setVisible(bool visible) {
 		_mesh->setVisible(visible);
 	}
 }
+
 void LocoMotor::MeshRenderer::setMaterial(const std::string& mat) {
-	if (_mesh != nullptr) {
-		if (Ogre::MaterialManager::getSingletonPtr()->resourceExists(mat)) {
-			_mesh->setMaterialName(mat);
-		}
-		else {
-			std::cerr << "\033[1;31m" << "Material of name '" << mat << "' wasn't found in any known .material script: In gameObject '" << _gameObject->getName() << "'" << "\033[0m" << std::endl;
-		}
-	}
+	if (_mesh == nullptr) return;
+
+	if (!Ogre::MaterialManager::getSingletonPtr()->resourceExists(mat))
+		return;
+
+	Ogre::MaterialPtr original = Ogre::MaterialManager::getSingletonPtr()->getByName(mat);
+
+	if (original == nullptr) return;
+
+	std::string uniqueName = mat + "_" + _gameObject->getName();
+
+	auto material = original->clone(uniqueName);
+
+	_mesh->setMaterial(material);
+
+	_material = material.get();
+}
+
+void LocoMotor::MeshRenderer::setMaterialOffset(const Vector2& mat) {
+
+	Ogre::Technique* technique = _material->getTechnique(0);
+	Ogre::Pass* pass = technique->getPass(0);
+
+	// Access first texture unit
+	Ogre::TextureUnitState* texUnit = pass->getTextureUnitState(0);
+
+	// Set UV offset
+	texUnit->setTextureScroll(mat.getX(), mat.getY());  // (uOffset, vOffset)
 }
 
 void LocoMotor::MeshRenderer::setMesh(const std::string& mesh) {

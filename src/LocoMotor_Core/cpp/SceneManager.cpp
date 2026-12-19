@@ -29,11 +29,15 @@ LocoMotor::SceneManager* LocoMotor::SceneManager::GetInstance() {
 LocoMotor::Scene* LocoMotor::SceneManager::createScene(const std::string& name, const SceneMap& sceneMap) {
     if (_scenes.count(name) > 0) return _scenes[name];
     Scene* newScene = new Scene(name);
+
+
     if (_activeScene == nullptr) {
         _activeScene = newScene;
         _toStart = newScene;
     }
     _scenes.insert({ name,newScene });
+
+
     newScene->initialize(sceneMap);
     return newScene;
 }
@@ -41,10 +45,6 @@ LocoMotor::Scene* LocoMotor::SceneManager::createScene(const std::string& name, 
 void LocoMotor::SceneManager::changeScene(const std::string& name) {
     if (_scenes.count(name) == 0) {
         std::cerr << "Scene \"" << name << "\", doesn't exist, call createScene(name) before trying to access a scene.\n";
-        return;
-    }
-    if (_scenes[name] == _activeScene || _scenes[name] == _toStart) {
-        std::cerr << "Scene \"" << name << "\" already active.\n";
         return;
     }
     else {
@@ -65,8 +65,9 @@ void LocoMotor::SceneManager::loadScene(const std::string& path, const std::stri
 
 void LocoMotor::SceneManager::update(float dT) {
     if (_toStart != nullptr) {
-        if (_activeScene != nullptr && _activeScene != _toStart) 
+        if (_activeScene != nullptr) {
             _activeScene->destroy();
+        }
         _activeScene = _toStart;
         _toStart->build();
         _toStart = nullptr;

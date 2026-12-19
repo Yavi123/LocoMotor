@@ -1,6 +1,6 @@
+#include "RectTransform.h"
 #include "UIImage.h"
 #include "GameObject.h"
-#include "LMVector.h"
 #include "GraphicsManager.h"
 #include "OverlayManager.h"
 #include <iostream>
@@ -12,7 +12,7 @@
 
 using namespace LocoMotor;
 
-LocoMotor::UIImage::UIImage() : _gfxManager(nullptr), _container(nullptr), _overlayMngr(nullptr) {
+LocoMotor::UIImage::UIImage() : _gfxManager(nullptr), _container(nullptr), _overlayMngr(nullptr), _overlay(nullptr), _rectTransform() {
 }
 
 LocoMotor::UIImage::~UIImage() {
@@ -36,32 +36,13 @@ void LocoMotor::UIImage::setImage(const std::string& nImage) {
 bool LocoMotor::UIImage::setParameters(ComponentMap& params) {
 
 
-	_gfxManager = Graphics::GraphicsManager::GetInstance();
-	_overlayMngr = Ogre::OverlayManager::getSingletonPtr();
-
-	_overlay = _overlayMngr->create("overlay_" + _gameObject->getName() + "_img");
-
-	_container = static_cast<Ogre::OverlayContainer*>(_overlayMngr->createOverlayElement("Panel", "UIImage" + _gameObject->getName()));
-	_container->initialise();
-
-	_container->setMetricsMode(Ogre::GMM_PIXELS);
-
 	std::string imageName = "";
 	int sortingLayer = 0;
 	float rotation = 0.f;
 
 	for (auto& param : params) {
-		if (param.first == "Anchor" || param.first == "anchor") {
-			Graphics::OverlayManager::stringToAnchors(param.second, _anchorX, _anchorY);
-		}
-		else if (param.first == "Pivot" || param.first == "pivot") {
-			Graphics::OverlayManager::stringToAnchors(param.second, _pivotX, _pivotY);
-		}
-		else if (param.first == "Position" || param.first == "position") {
-			Graphics::OverlayManager::stringToPosition(param.second, _positionX, _positionY);
-		}
-		else if (param.first == "Size" || param.first == "size") {
-			Graphics::OverlayManager::stringToPosition(param.second, _sizeX, _sizeY);
+		if (param.first.find("ect") != std::string::npos) {
+			_rectTransform.setParam(param.first, param.second);
 		}
 		else if (param.first == "SortingLayer" || param.first == "sortingLayer") {
 			try {
@@ -84,46 +65,81 @@ bool LocoMotor::UIImage::setParameters(ComponentMap& params) {
 		}
 	}
 
-	_container->setDimensions(Ogre::Real(_sizeX), Ogre::Real(_sizeY));
-
 	updatePosition();
 
 	setImage(imageName);
 
 	setSortingLayer(sortingLayer);
 	setRotation(rotation);
-
-	_overlay->add2D(_container);
-
-	_overlay->show();
 	return true;
 }
 
 void LocoMotor::UIImage::update(float dT) {
+
+	_rectTransform.setParentSize({ (float) _gfxManager->getWindowWidth(), (float) _gfxManager->getWindowHeight() });
 	updatePosition();
 }
 
-void LocoMotor::UIImage::setAnchorPoint(float x, float y) {
-	_anchorX = x;
-	_anchorY = y;
+void LocoMotor::UIImage::init(GameObject* gameObject, bool enable) {
+
+	Component::init(gameObject, enable);
+
+	_gfxManager = Graphics::GraphicsManager::GetInstance();
+	_overlayMngr = Ogre::OverlayManager::getSingletonPtr();
+
+	_overlay = _overlayMngr->create("overlay_" + _gameObject->getName() + "_img");
+
+	std::string imgName = "UIImage" + _gameObject->getName();
+
+	if (!_overlayMngr->hasOverlayElement(imgName))
+		_container = static_cast<Ogre::OverlayContainer*>(_overlayMngr->createOverlayElement("Panel", imgName));
+	else
+		_container = static_cast<Ogre::OverlayContainer*>(_overlayMngr->getOverlayElement(imgName));
+
+	_container->initialise();
+
+	_container->setMetricsMode(Ogre::GMM_PIXELS);
+
+	_overlay->add2D(_container);
+
+	_overlay->show();
+}
+
+void LocoMotor::UIImage::setAnchorPoint(const Vector2& anc) {
+	_rectTransform.setAnchorPoint(anc);
 	updatePosition();
 }
 
-void LocoMotor::UIImage::setPosition(int x, int y) {
-	_positionX = x;
-	_positionY = y;
+Vector2 LocoMotor::UIImage::getAnchorPoint() const {
+	return _rectTransform.getAnchorPoint();
+}
+
+void LocoMotor::UIImage::setMaxAnchorPoint(const Vector2& anc) {
+	_rectTransform.setMaxAnchorPoint(anc);
 	updatePosition();
 }
 
-void LocoMotor::UIImage::setDimensions(int w, int h) {
-	_sizeX = w;
-	_sizeY = h;
-	_container->setDimensions(Ogre::Real(_sizeX), Ogre::Real(_sizeY));
+void LocoMotor::UIImage::setMinAnchorPoint(const Vector2& anc) {
+	_rectTransform.setMinAnchorPoint(anc);
+	updatePosition();
 }
 
-void LocoMotor::UIImage::setPivot(float w, float h) {
-	_pivotX = w;
-	_pivotY = h;
+void LocoMotor::UIImage::setDimensions(const Vector2& anc) {
+	_rectTransform.setDimensions(anc);
+	updatePosition();
+}
+
+MOTOR_API Vector2 LocoMotor::UIImage::getDimensions() const {
+	return _rectTransform.getDimensions();
+}
+
+void LocoMotor::UIImage::setUpLeftOffset(const Vector2& anc) {
+	_rectTransform.setUpLeftOffset(anc);
+	updatePosition();
+}
+
+void LocoMotor::UIImage::setDownRightOffset(const Vector2& anc) {
+	_rectTransform.setDownRightOffset(anc);
 	updatePosition();
 }
 
@@ -146,16 +162,29 @@ void LocoMotor::UIImage::hide() {
 }
 
 int LocoMotor::UIImage::getWidth() {
-	return _sizeX;
+	Rect totalRect = _rectTransform.getTotalBounds();
+	return totalRect._downRightPoint.getX() - totalRect._upLeftPoint.getX();
 }
 
 int LocoMotor::UIImage::getHeight() {
-	return _sizeY;
+	Rect totalRect = _rectTransform.getTotalBounds();
+	return totalRect._downRightPoint.getY() - totalRect._upLeftPoint.getY();
 }
 
 void LocoMotor::UIImage::updatePosition() {
 	_container->setMetricsMode(Ogre::GMM_PIXELS);
-	int wWidth = _gfxManager->getWindowWidth();
-	int wHeight = _gfxManager->getWindowHeight();
-	_container->setPosition(wWidth * _anchorX + _positionX - (_sizeX * _pivotX), wHeight * _anchorY + _positionY - (_sizeY * _pivotY));
+
+	_rectTransform.refreshBounds();
+	Rect totalRect = _rectTransform.getTotalBounds();
+
+	float totalDimX = totalRect._downRightPoint.getX() - totalRect._upLeftPoint.getX();
+	if (totalDimX < 0.1f)
+		totalDimX = 0.1f;
+	float totalDimY = totalRect._downRightPoint.getY() - totalRect._upLeftPoint.getY();
+	if (totalDimY < 0.1f)
+		totalDimY = 0.1f;
+
+	_container->setDimensions(totalDimX, totalDimY);
+
+	_container->setPosition(totalRect._upLeftPoint.getX(), totalRect._upLeftPoint.getY());
 }

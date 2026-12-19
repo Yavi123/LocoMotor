@@ -19,6 +19,7 @@ namespace LocoMotor {
 			static bool Init();
 			static void Release();
 			static ScriptManager* GetInstance();
+			void gcCollect();
 			bool loadScript(const std::string& name, LuaBehaviour* behaviour);
 
 		private:

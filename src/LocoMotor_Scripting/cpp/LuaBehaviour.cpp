@@ -126,6 +126,20 @@ void LocoMotor::LuaBehaviour::onDestroy() {
 	}
 }
 
+void LocoMotor::LuaBehaviour::receiveMessage(const std::string& m) {
+	try {
+		luabridge::LuaRef luaMessage = (*obj)[m.c_str()];
+		if (!luaMessage.isFunction()) {
+			return;
+		}
+		luaMessage(*obj);
+	}
+	catch (luabridge::LuaException& e) {
+		std::cout << e.what() << std::endl;
+
+	}
+}
+
 void LocoMotor::LuaBehaviour::OnCollisionEnter(GameObject* other) {
 	
 	try {
@@ -215,18 +229,17 @@ bool LocoMotor::LuaBehaviour::setParameters(ComponentMap& params) {
 	}
 	catch (luabridge::LuaException e) {
 		std::cout << e.what() << std::endl;;
-	}
+	}	
 	return true;
 	
 }
 
-luabridge::LuaRef LocoMotor::LuaBehaviour::getScript() const {
-	std::cout << "test "<<_name<<": nil " << obj->isNil() << "test user" << obj->isUserdata() << "test table" << obj->isTable() << std::endl;
+luabridge::LuaRef LocoMotor::LuaBehaviour::getScript()  const {
 	return *obj;
 }
 
 bool LocoMotor::LuaBehaviour::initBehaviour() {
-	std::cout << _name << std::endl;
+
 	obj = new luabridge::LuaRef(luabridge::getGlobal(_luaState, _name.c_str()));
 	if (!obj->isTable()) {
 		std::cout << "Lua Interpreter Warning: No table called " << _name << " on the lua script " << _name << ".lua" << std::endl;

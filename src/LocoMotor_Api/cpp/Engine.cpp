@@ -1,5 +1,6 @@
 #include "Engine.h"
 #include "json/JSON.h"
+#include "Platform.h"
 #include "GraphicsManager.h"
 #include "ComponentsFactory.h"
 #include "PhysicsManager.h"
@@ -8,6 +9,7 @@
 #include "InputManager.h"
 #include "LMInputs.h"
 
+#include "Selectable.h"
 #include "AudioSource.h"
 #include "EventEmitter.h"
 #include "AudioListener.h"
@@ -27,6 +29,7 @@
 #include "LuaBehaviour.h"
 
 #include <iostream>
+#include <fstream>
 #include <SDL_messagebox.h>
 #include <LocalSave.h>
 
@@ -59,6 +62,8 @@ bool Engine::Init() {
 	return true;
 }
 bool Engine::init() {
+
+	Platform::Init();
 
 	Json::JSONValue* executableData = readDataJson();
 
@@ -133,6 +138,7 @@ bool Engine::init() {
 
 	delete executableData;
 
+	cmpFac->registerComponent<Input::Selectable>("Selectable");
 	cmpFac->registerComponent<EventEmitter>("EventEmitter");
 	cmpFac->registerComponent<AudioSource>("AudioSource");
 	cmpFac->registerComponent<AudioListener>("AudioListener");
@@ -224,8 +230,13 @@ bool LocoMotor::Engine::initializeAudio(Json::JSONValue* executableData) {
 }
 
 Json::JSONValue* LocoMotor::Engine::readDataJson() {
-
-	Json::JSONValue* executableData = Json::JSON::ParseFromFile("./LocoMotor_Data/LocoMotor_Settings.json");
+	Json::JSONValue* executableData = nullptr;
+	try {
+		executableData = Json::JSON::ParseFromFile("./LocoMotor_Data/LocoMotor_Settings.json");
+	}
+	catch (...) 		{
+		executableData = nullptr;
+	}
 
 	if (executableData == nullptr || !executableData->IsObject())
 		return nullptr;
@@ -259,13 +270,13 @@ std::string LocoMotor::Engine::getStartingSceneFile() {
 
 bool Engine::mainLoop() {
 
-	Platform::LocalSave::lastKeyName = _gameName;
+	Porting::LocalSave::lastKeyName = _gameName;
 
 	if (!Graphics::GraphicsManager::GetInstance()->initWindow(_gameName)) {
 		std::cerr << "\033[1;31m" << "Error creating game window" << "\033[0m" << std::endl;
 		_exit = true;
 	}
-	else if (_startingSceneFile != "" && _startingSceneName != "") {
+	if (_startingSceneFile != "" && _startingSceneName != "") {
 		_scnManager->loadScene(_startingSceneFile, _startingSceneName);
 		_scnManager->changeScene(_startingSceneName);
 	}
@@ -283,6 +294,10 @@ bool Engine::mainLoop() {
 			break;
 		}
 
+		if (Input::InputManager::GetInstance()->RegisterEvents()) {
+			_exit = true;
+		}
+
 		float time = clock() / (float) CLOCKS_PER_SEC;
 		_dt = time - _lastFrameTime;
 		_dt *= 1000.0;
@@ -294,11 +309,10 @@ bool Engine::mainLoop() {
 			fixedTime -= fixedTimeStep;
 		}
 
-		if (Input::InputManager::GetInstance()->RegisterEvents()) {
-			_exit = true;
-		}
 
 		_scnManager->update(_dt);
+
+		Scripting::ScriptManager::GetInstance()->gcCollect();
 
 		Audio::AudioManager::GetInstance()->update();
 
@@ -309,18 +323,19 @@ bool Engine::mainLoop() {
 
 
 
-	Input::InputManager::Release();
 	SceneManager::Release();
+	Input::InputManager::Release();
 	ComponentsFactory::Release();
 	Physics::PhysicsManager::Release();
 	Audio::AudioManager::Release();
 	Scripting::ScriptManager::Release();
 	Graphics::GraphicsManager::Release();
+	Platform::Release();
 	
 	return true;
 }
 
-int Engine::showWindow(int type, std::string msg) {
+int Engine::ShowWindow(int type, std::string msg) {
 	const SDL_MessageBoxButtonData buttons[] = {
 		{0, 1, "Close Game" },
 		{0, 0, "Ok" },
@@ -373,6 +388,23 @@ int Engine::showWindow(int type, std::string msg) {
 	return butId;
 }
 
-void Engine::quit() {
-	_exit = true;
+void Engine::Quit() {
+	GetInstance()->_exit = true;
+}
+
+void LocoMotor::Engine::Print(const std::string& s)
+{
+#ifdef _DEBUG
+	std::cout << "\x1B[96m" << "[Print] " << "\033[0m" << s.c_str() << std::endl;
+#endif // _DEBUG
+}
+
+MOTOR_API std::string LocoMotor::Engine::ReadFile(const std::string& path) {
+	std::ifstream file(path, std::ios::binary);
+	if (!file)
+		return "";
+
+	return std::string(
+		(std::istreambuf_iterator<char>(file)),
+		std::istreambuf_iterator<char>());
 }

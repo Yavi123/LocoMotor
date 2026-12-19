@@ -35,7 +35,9 @@ namespace LocoMotor {
 		bool getActiveStatus();
 		/// @brief  Returns the name of a scene as a string.
 		/// @return scene name
-		MOTOR_API std::string getSceneName();
+		MOTOR_API std::string getSceneName() const;
+		/// @brief  sends a message to components
+		MOTOR_API void sendMessage(const std::string& m);
 
 		/// @brief Adds a new game object to the scene or returns an existing one with the same name.
 		/// @param name A string representing the name of the GameObject to be added to the Scene.
@@ -55,6 +57,8 @@ namespace LocoMotor {
 		/// map, then a pointer to that GameObject is returned.Otherwise, a null pointer is returned.
 		MOTOR_API GameObject* getObjectByName(std::string name);
 
+		MOTOR_API float getElapsedTime() const;
+
 		/// @brief Returns if the scene has to be destroyed
 		/// @return _toDestroy 
 		bool toDestroy();
@@ -69,6 +73,7 @@ namespace LocoMotor {
 	private:
 
 		std::string _name;
+		std::string _path;
 
 		bool _isActiveScene = false;
 
@@ -79,6 +84,7 @@ namespace LocoMotor {
 
 		bool _toDestroy = false;
 
+		float _elapsedTime = 0.f;
 
 		void deleteGameObject(const std::string& name);
 	};

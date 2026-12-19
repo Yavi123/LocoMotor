@@ -51,42 +51,18 @@ void LocoMotor::UIText::setFont(std::string nFont) {
 
 bool LocoMotor::UIText::setParameters(ComponentMap& params) {
 
-	_gfxManager = Graphics::GraphicsManager::GetInstance();
-	_overlayMngr = Ogre::OverlayManager::getSingletonPtr();
-
-	_overlay = _overlayMngr->create("overlay_" + _gameObject->getName() + "_txt");
-
-	_container = static_cast<Ogre::OverlayContainer*>(
-		_overlayMngr->createOverlayElement("Panel", "UIText_" + _gameObject->getName()));
-	_container->initialise();
-
-	_container->setMetricsMode(Ogre::GMM_PIXELS);
-
-	_txtElem = static_cast<Ogre::TextAreaOverlayElement*>(
-		  _overlayMngr->createOverlayElement("TextArea", "UITextElem" + _gameObject->getName()));
-
-	_txtElem->setMetricsMode(Ogre::GMM_PIXELS);
 
 	int sortingLayer = 0;
 	float rotation = 0.f;
 	std::string text = "New Text";
 	std::string font = "";
 	Ogre::TextAreaOverlayElement::Alignment alignment = Ogre::TextAreaOverlayElement::Alignment::Left;
-	LMVector3 colTop = LMVector3();
-	LMVector3 colBot = LMVector3();
+	Vector3 colTop = Vector3();
+	Vector3 colBot = Vector3();
 
 	for (auto& param : params) {
-		if (param.first == "Anchor" || param.first == "anchor") {
-			Graphics::OverlayManager::stringToAnchors(param.second, _anchorX, _anchorY);
-		}
-		else if (param.first == "Pivot" || param.first == "pivot") {
-			Graphics::OverlayManager::stringToAnchors(param.second, _pivotX, _pivotY);
-		}
-		else if (param.first == "Position" || param.first == "position") {
-			Graphics::OverlayManager::stringToPosition(param.second, _positionX, _positionY);
-		}
-		else if (param.first == "Size" || param.first == "size") {
-			Graphics::OverlayManager::stringToPosition(param.second, _sizeX, _sizeY);
+		if (param.first.find("ect") != std::string::npos) {
+			_rectTransform.setParam(param.first, param.second);
 		}
 		else if (param.first == "SortingLayer" || param.first == "sortingLayer") {
 			try {
@@ -119,63 +95,97 @@ bool LocoMotor::UIText::setParameters(ComponentMap& params) {
 			}
 		}
 		else if (param.first == "ColorTop" || param.first == "colorTop") {
-			colTop = LMVector3::stringToVector(param.second);
+			colTop = Vector3::stringToVector(param.second);
 		}
 		else if (param.first == "ColorBot" || param.first == "colorBot") {
-			colBot = LMVector3::stringToVector(param.second);
+			colBot = Vector3::stringToVector(param.second);
 		}
 	}
 
-	_container->setDimensions(Ogre::Real(_sizeX), Ogre::Real(_sizeY));
+	_rectTransform.setParentSize({ (float) _gfxManager->getWindowWidth(), (float) _gfxManager->getWindowHeight() });
 
 	updatePosition();
 
 	setFont(font);
 	setText(text);
-	_txtElem->setCharHeight(Ogre::Real(_sizeY));
+	Rect totalRect = _rectTransform.getTotalBounds();
+	_txtElem->setCharHeight(Ogre::Real(totalRect._downRightPoint.getY() - totalRect._upLeftPoint.getY()));
 	_txtElem->setColourTop(Ogre::ColourValue(colTop.getX(), colTop.getY(), colTop.getZ(), 1.f));
 	_txtElem->setColourBottom(Ogre::ColourValue(colBot.getX(), colBot.getY(), colBot.getZ(), 1.f));
 	_txtElem->setAlignment(alignment);
+
+	setSortingLayer(sortingLayer);
+	setRotation(rotation);
+
+	return true;
+}
+
+void LocoMotor::UIText::update(float dT) {
+
+	_rectTransform.setParentSize({ (float) _gfxManager->getWindowWidth(), (float) _gfxManager->getWindowHeight() });
+	updatePosition();
+}
+
+void LocoMotor::UIText::init(GameObject* gameObject, bool enable) {
+	Component::init(gameObject, enable);
+
+	_gfxManager = Graphics::GraphicsManager::GetInstance();
+	_overlayMngr = Ogre::OverlayManager::getSingletonPtr();
+
+	_overlay = _overlayMngr->create("overlay_" + _gameObject->getName() + "_txt");
+
+	_container = static_cast<Ogre::OverlayContainer*>(_overlayMngr->createOverlayElement("Panel", "UIText_" + _gameObject->getName()));
+	_container->initialise();
+
+	_container->setMetricsMode(Ogre::GMM_PIXELS);
+
+	std::string txtName = "UITextElem" + _gameObject->getName();
+
+	if (!_overlayMngr->hasOverlayElement(txtName))
+		_txtElem = static_cast<Ogre::TextAreaOverlayElement*>(_overlayMngr->createOverlayElement("TextArea", txtName));
+	else
+		_txtElem = static_cast<Ogre::TextAreaOverlayElement*>(_overlayMngr->getOverlayElement(txtName));
+
+	_txtElem->setMetricsMode(Ogre::GMM_PIXELS);
 
 
 	_container->addChild(_txtElem);
 	_container->show();
 	_txtElem->show();
 
-	setSortingLayer(sortingLayer);
-	setRotation(rotation);
-
 	_overlay->add2D(_container);
-
 	_overlay->show();
-	return true;
-}
 
-void LocoMotor::UIText::update(float dT) {
 	updatePosition();
 }
 
-void LocoMotor::UIText::setAnchorPoint(float x, float y) {
-	_anchorX = x;
-	_anchorY = y;
+void LocoMotor::UIText::setAnchorPoint(const Vector2& anc) {
+	_rectTransform.setAnchorPoint(anc);
 	updatePosition();
 }
 
-void LocoMotor::UIText::setPosition(int x, int y) {
-	_positionX = x;
-	_positionY = y;
+void LocoMotor::UIText::setMaxAnchorPoint(const Vector2& anc) {
+	_rectTransform.setMaxAnchorPoint(anc);
 	updatePosition();
 }
 
-void LocoMotor::UIText::setDimensions(int w, int h) {
-	_sizeX = w;
-	_sizeY = h;
-	_container->setDimensions(Ogre::Real(_sizeX), Ogre::Real(_sizeY));
+void LocoMotor::UIText::setMinAnchorPoint(const Vector2& anc) {
+	_rectTransform.setMinAnchorPoint(anc);
+	updatePosition();
 }
 
-void LocoMotor::UIText::setPivot(float x, float y) {
-	_pivotX = x;
-	_pivotY = y;
+void LocoMotor::UIText::setDimensions(const Vector2& anc) {
+	_rectTransform.setDimensions(anc);
+	updatePosition();
+}
+
+void LocoMotor::UIText::setUpLeftOffset(const Vector2& anc) {
+	_rectTransform.setUpLeftOffset(anc);
+	updatePosition();
+}
+
+void LocoMotor::UIText::setDownRightOffset(const Vector2& anc) {
+	_rectTransform.setDownRightOffset(anc);
 	updatePosition();
 }
 
@@ -215,32 +225,35 @@ void LocoMotor::UIText::hide() {
 	_container->hide();
 }
 
-int LocoMotor::UIText::getPositionX() {
-	return _positionX;
-}
-
-int LocoMotor::UIText::getPositionY() {
-	return _positionY;
-}
-
-void LocoMotor::UIText::setColor(LMVector3 color) {
+void LocoMotor::UIText::setColor(Vector3 color) {
 	setColorTop(color);
 	setColorBottom(color);
 }
 
-void LocoMotor::UIText::setColorTop(LMVector3 color) {
+void LocoMotor::UIText::setColorTop(Vector3 color) {
 	_txtElem->setColourTop(Ogre::ColourValue(color.getX(), color.getY(), color.getZ(), 1.f));
 }
 
-void LocoMotor::UIText::setColorBottom(LMVector3 color) {
+void LocoMotor::UIText::setColorBottom(Vector3 color) {
 	_txtElem->setColourBottom(Ogre::ColourValue(color.getX(), color.getY(), color.getZ(), 1.f));
 }
 
 void LocoMotor::UIText::updatePosition() {
 	_container->setMetricsMode(Ogre::GMM_PIXELS);
-	int wWidth = _gfxManager->getWindowWidth();
-	int wHeight = _gfxManager->getWindowHeight();
-	_container->setPosition(wWidth * _anchorX + _positionX - (_sizeX * _pivotX), wHeight * _anchorY + _positionY - (_sizeY * _pivotY));
+
+	_rectTransform.refreshBounds();
+	Rect totalRect = _rectTransform.getTotalBounds();
+
+	float totalDimX = totalRect._downRightPoint.getX() - totalRect._upLeftPoint.getX();
+	if (totalDimX < 0.1f)
+		totalDimX = 0.1f;
+	float totalDimY = totalRect._downRightPoint.getY() - totalRect._upLeftPoint.getY();
+	if (totalDimY < 0.1f)
+		totalDimY = 0.1f;
+
+	_container->setDimensions(totalDimX, totalDimY);
+
+	_container->setPosition(totalRect._upLeftPoint.getX(), totalRect._upLeftPoint.getY());
 }
 
 
