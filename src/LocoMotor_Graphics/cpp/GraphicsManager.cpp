@@ -9,6 +9,7 @@
 #include <OgreViewport.h>
 #include <OgreMaterialManager.h>
 #include <OgreSceneNode.h>
+#include <OgreRTShaderSystem.h>
 //SDL includes
 #include <SDL.h>
 #include <SDL_video.h>
@@ -144,7 +145,8 @@ bool GraphicsManager::render() {
 		_root->renderOneFrame();
 	}
 	catch (Ogre::Exception o) {
-		std::cerr << "\033[1;31m" << "Couldn't render scene: Ogre Exception -> " << o.getDescription().c_str() << "\033[0m" << std::endl;
+		std::cerr << "\033[1;31m" << "Couldn't render scene: Ogre Exception -> " << o.getDescription() << " @ " << o.getFile()
+			<< ":" << o.getLine() << "\033[0m" << std::endl;
 		return false;
 	}
 	return true;
@@ -298,13 +300,13 @@ void GraphicsManager::loadResources() {
 
 	Ogre::ResourceGroupManager::getSingleton().addResourceLocation(mRTShaderLibPath + "/GLSL" , type_name , sec_name);
 
-	Ogre::MaterialManager::getSingleton().setActiveScheme(Ogre::MaterialManager::DEFAULT_SCHEME_NAME);
+	auto* matMgr = &Ogre::MaterialManager::getSingleton();
+	matMgr->setActiveScheme(Ogre::RTShader::ShaderGenerator::DEFAULT_SCHEME_NAME);
 
 	if (Ogre::RTShader::ShaderGenerator::initialize()) {
 		_mShaderGenerator = Ogre::RTShader::ShaderGenerator::getSingletonPtr();
 
-		if (mRTShaderLibPath.empty())
-			return;
+		//_mShaderGenerator->setShaderCachePath("RTShaderCache");
 
 		// Create and register the material manager listener if it doesn't exist yet.
 		if (!_mMaterialMgrListener) {

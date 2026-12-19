@@ -10,6 +10,7 @@
 
 
 #include "Component.h"
+#include "LMVector.h"
 #include <unordered_map>
 
 namespace Ogre {

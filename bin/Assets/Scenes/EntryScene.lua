@@ -4,9 +4,9 @@ EntryScene = {
             background = "0.80392 0.82745 0.83529"
         },
         Transform = {
-            position = "0 0 0",
+            position = "0 5 10",
             size = "1 1 1",
-            rotation = "0 0 0"
+            rotation = "-30 0 0"
         }
 
     },
@@ -21,15 +21,31 @@ EntryScene = {
             sortingLayer = -1
         }
     },
+    Floor = {
+        Transform = {
+            position = "0 -3 0",
+            size = "20 1 20",
+            rotation = "0 0 0"
+        },
+        MeshRenderer = {
+            mesh = "DebugCube.mesh",
+            material = "DebugCube"
+        }
+    },
     Creature = {
+        Transform = {
+            position = "0 1 0",
+            size = "1 1 1",
+            rotation = "10 30 30"
+        },
         MeshRenderer = {
             mesh = "ConemanMesh.mesh",
-            material = "CustomMaterial"
+            material = "RedCharacter"
         }
     },
     light = {
         Transform = {
-            position = "0 1 -8",
+            position = "-1 2 1",
             size = "1, 1, 1",
             rotation = "0 -0 0"
         },

@@ -2,6 +2,7 @@
 #include "GraphicsManager.h"
 #include "Transform.h"
 #include "GameObject.h"
+#include "LMVector.h"
 #include <OgreSceneManager.h>
 #include <OgreStaticGeometry.h>
 #include <OgreLight.h>
@@ -41,8 +42,8 @@ bool LocoMotor::Light::setParameters(ComponentMap& params) {
 	}
 
 	LightType t = POINT;
-	LMVector3 spec = LMVector3();
-	LMVector3 diff = LMVector3();
+	Vector3 spec = Vector3();
+	Vector3 diff = Vector3();
 
 	for (auto& param : params) {
 		if (param.first == "type" || param.first == "Type") {
@@ -54,10 +55,10 @@ bool LocoMotor::Light::setParameters(ComponentMap& params) {
 			}
 		}
 		else if (param.first.find("spec") != std::string::npos || param.first.find("Spec") != std::string::npos) {
-			spec = LMVector3::stringToVector(param.second);
+			spec = Vector3::stringToVector(param.second);
 		}
 		else if (param.first.find("diff") != std::string::npos || param.first.find("Diff") != std::string::npos) {
-			diff = LMVector3::stringToVector(param.second);
+			diff = Vector3::stringToVector(param.second);
 		}
 	}
 
@@ -100,7 +101,7 @@ void LocoMotor::Light::update(float dt) {
 		_setStatic = false;
 	}
 
-	LMVector3 pos = _gameObject->getComponent<Transform>()->getPosition();
+	Vector3 pos = _gameObject->getComponent<Transform>()->getPosition();
 	_node->setPosition(pos.getX(), pos.getY(), pos.getZ());
 
 	Ogre::Quaternion quat = Ogre::Quaternion();
@@ -110,7 +111,7 @@ void LocoMotor::Light::update(float dt) {
 	quat.z = _gameObject->getComponent<Transform>()->getRotation().getZ();
 	_node->setOrientation(quat);
 
-	LMVector3 size = _gameObject->getComponent<Transform>()->getSize();
+	Vector3 size = _gameObject->getComponent<Transform>()->getSize();
 	_node->setScale(size.getX(), size.getY(), size.getZ());
 }
 

@@ -8,6 +8,7 @@
 #include <LMVector.h>
 #include <OgreSubEntity.h>
 #include <OgreTechnique.h>
+#include <OgreRTShaderSystem.h>
 
 #include "GameObject.h"
 #include "Transform.h"
@@ -29,6 +30,9 @@ LocoMotor::MeshRenderer::MeshRenderer() {
 LocoMotor::MeshRenderer::~MeshRenderer() {
 	if (_material != nullptr) {
 		Ogre::MaterialManager::getSingletonPtr()->remove(_material->getName());
+
+		auto* gen = Ogre::RTShader::ShaderGenerator::getSingletonPtr();
+		gen->removeAllShaderBasedTechniques(_material->getName());
 	}
 	Graphics::GraphicsManager::GetInstance()->destroyNode(_node->getName());
 }
@@ -171,6 +175,14 @@ void LocoMotor::MeshRenderer::setMaterial(const std::string& mat) {
 	if (!Ogre::MaterialManager::getSingletonPtr()->resourceExists(mat))
 		return;
 
+	auto* gen = Ogre::RTShader::ShaderGenerator::getSingletonPtr();
+
+	if (_material != nullptr) {
+		Ogre::MaterialManager::getSingletonPtr()->remove(_material->getName());
+
+		gen->removeAllShaderBasedTechniques(_material->getName());
+	}
+
 	Ogre::MaterialPtr original = Ogre::MaterialManager::getSingletonPtr()->getByName(mat);
 
 	if (original == nullptr) return;
@@ -182,6 +194,16 @@ void LocoMotor::MeshRenderer::setMaterial(const std::string& mat) {
 	_mesh->setMaterial(material);
 
 	_material = material.get();
+
+	// if the base already had an RTSS technique, the clone copied it; drop it first
+	gen->removeAllShaderBasedTechniques(*material);
+
+	gen->createShaderBasedTechnique(*material,
+		Ogre::MaterialManager::DEFAULT_SCHEME_NAME,
+		Ogre::RTShader::ShaderGenerator::DEFAULT_SCHEME_NAME);
+
+	gen->validateMaterial(Ogre::RTShader::ShaderGenerator::DEFAULT_SCHEME_NAME,
+		material->getName(), material->getGroup());
 }
 
 void LocoMotor::MeshRenderer::setMaterialOffset(const Vector2& mat) {
