@@ -53,6 +53,8 @@ namespace LocoMotor {
 
 		bool isSelfVisible;
 
+		Graphics::GraphicsManager* _man;
+
 		Ogre::SceneNode* _node;
 
 		Ogre::Light* _light;

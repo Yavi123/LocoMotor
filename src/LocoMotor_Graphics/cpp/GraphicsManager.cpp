@@ -132,6 +132,10 @@ void GraphicsManager::createScene(std::string name) {
 	Ogre::SceneManager* sM = _root->createSceneManager();
 	sM->createStaticGeometry(sM->getName() + "_static");
 
+	sM->setShadowTechnique(Ogre::SHADOWTYPE_TEXTURE_ADDITIVE_INTEGRATED); //SHADOWTYPE_STENCIL_ADDITIVE, SHADOWTYPE_TEXTURE_ADDITIVE_INTEGRATED
+	sM->setShadowFarDistance(20.0f);
+	sM->setShadowTextureSettings(1024, 8, Ogre::PF_DEPTH32);
+
 	_scenes.insert({ name, sM });
 	if (_activeScene == nullptr)
 		setActiveScene(name);
@@ -168,9 +172,6 @@ void GraphicsManager::setActiveScene(std::string name) {
 			_nodeRoot = it->second->getRootSceneNode();
 
 			it->second->addRenderQueueListener(OverlayManager::GetInstance()->getOgreSystem());
-
-			it->second->setShadowTechnique(Ogre::SHADOWTYPE_STENCIL_ADDITIVE);
-
 			return;
 		}
 	}
@@ -246,6 +247,8 @@ void LocoMotor::Graphics::GraphicsManager::deactivateScene(std::string name) {
 		if (it->first == name) {
 
 			_sceneNodes.clear();
+			it->second->setShadowTechnique(Ogre::SHADOWTYPE_NONE);
+
 			it->second->destroyAllCameras();
 			it->second->destroyAllParticleSystems();
 			it->second->destroyAllAnimations();
@@ -307,6 +310,12 @@ void GraphicsManager::loadResources() {
 		_mShaderGenerator = Ogre::RTShader::ShaderGenerator::getSingletonPtr();
 
 		//_mShaderGenerator->setShaderCachePath("RTShaderCache");
+
+		auto* scheme = _mShaderGenerator->getRenderState(Ogre::RTShader::ShaderGenerator::DEFAULT_SCHEME_NAME);
+
+		auto* sm = _mShaderGenerator->createSubRenderState(Ogre::RTShader::SRS_SHADOW_MAPPING);
+		//sm->setParameter("light_count", std::to_string(3));
+		scheme->addTemplateSubRenderState(sm);
 
 		// Create and register the material manager listener if it doesn't exist yet.
 		if (!_mMaterialMgrListener) {

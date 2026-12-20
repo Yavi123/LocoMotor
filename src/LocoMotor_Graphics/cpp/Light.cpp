@@ -12,9 +12,12 @@ LocoMotor::Light::Light() {
 	isSelfVisible = true;
 	_node = nullptr;
 	_light = nullptr;
+	_man = nullptr;
 }
 
 LocoMotor::Light::~Light() {
+	_man->getOgreSceneManager()->destroyLight(_light->getName());
+	_man->destroyNode(_node->getName());
 }
 
 MOTOR_API void LocoMotor::Light::setLightType(const LightType& t) {
@@ -22,8 +25,8 @@ MOTOR_API void LocoMotor::Light::setLightType(const LightType& t) {
 }
 
 bool LocoMotor::Light::setParameters(ComponentMap& params) {
-	Graphics::GraphicsManager* man = Graphics::GraphicsManager::GetInstance();
-	_node = man->createNode(_gameObject->getName());
+	_man = Graphics::GraphicsManager::GetInstance();
+	_node = _man->createNode(_gameObject->getName());
 
 	if (Graphics::GraphicsManager::GetInstance()->getOgreSceneManager() == nullptr)
 		return false;
@@ -49,9 +52,12 @@ bool LocoMotor::Light::setParameters(ComponentMap& params) {
 		if (param.first == "type" || param.first == "Type") {
 			if (param.second.find("dir") != std::string::npos || param.second.find("Dir") != std::string::npos) {
 				t = DIRECTIONAL;
+				_light->setAttenuation(0.1f, 10.f, 10.f, 10.f);
+				_light->setPowerScale(4.f);
 			}
 			else if (param.second.find("spo") != std::string::npos || param.second.find("Spo") != std::string::npos) {
 				t = SPOT;
+				_light->setAttenuation(20.f, 0.01f, 0.01f, 0.01f);
 			}
 		}
 		else if (param.first.find("spec") != std::string::npos || param.first.find("Spec") != std::string::npos) {
@@ -62,7 +68,6 @@ bool LocoMotor::Light::setParameters(ComponentMap& params) {
 		}
 	}
 
-	_light->setAttenuation(1000.f, 1.f, 1.f, 1.f);
 	_light->setDiffuseColour(Ogre::ColourValue(diff.getX(), diff.getY(), diff.getZ(), 1.f));
 	_light->setSpecularColour(Ogre::ColourValue(spec.getX(), spec.getY(), spec.getZ(), 1.f));
 	_light->setType((Ogre::Light::LightTypes) toOgreType(t));

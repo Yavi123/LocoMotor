@@ -1,24 +1,14 @@
 EntryScene = {
     MainCamera = {
         Camera = {
-            background = "0.80392 0.82745 0.83529"
+            background = "0.20392 0.22745 0.43529"
         },
         Transform = {
             position = "0 5 10",
             size = "1 1 1",
-            rotation = "-30 0 0"
-        }
-
-    },
-    LogoImage =
-    {
-        UIImage = {
-            rect_minAnchor = "0.1 0.1",
-            rect_maxAnchor = "0.3 0.3",
-            rect_upLeft = "0 0",
-            rect_downRight = "0 10",
-            image = "MaterialLogo",
-            sortingLayer = -1
+            rotation = "-25 0 0"
+        },
+        Move = {
         }
     },
     Floor = {
@@ -39,20 +29,44 @@ EntryScene = {
             rotation = "10 30 30"
         },
         MeshRenderer = {
-            mesh = "ConemanMesh.mesh",
-            material = "RedCharacter"
+            mesh = "DebugCube.mesh",
+            material = "DebugCube"
         }
     },
+    -- dir_light = {
+    --     Transform = {
+    --         position = "0 0 0",
+    --         size = "1, 1, 1",
+    --         rotation = "-90 0 -45"
+    --     },
+    --     Light = {
+    --         type = "dir",
+    --         spec = "1 1 0",
+    --         diff = "1 1 0"
+    --     }
+    -- },
     light = {
         Transform = {
-            position = "-1 2 1",
+            position = "0 10 0",
             size = "1, 1, 1",
-            rotation = "0 -0 0"
+            rotation = "-90 0 0"
         },
         Light = {
-            type = "point",
-            spec = "1 1 1",
-            diff = "1 1 1"
+            type = "spot",
+            spec = "0 1 1",
+            diff = "0 1 1"
+        }
+    },
+    sp_light = {
+        Transform = {
+            position = "2 6 0",
+            size = "1, 1, 1",
+            rotation = "-90 0 -30"
+        },
+        Light = {
+            type = "spot",
+            spec = "1 0 0",
+            diff = "1 0 0"
         }
     },
     TitleText = {
@@ -71,8 +85,8 @@ EntryScene = {
     },
     FullscreenButton = {
         UIImage = {
-            rect_minAnchor = "0.35 0.625",
-            rect_maxAnchor = "0.65 0.7",
+            rect_minAnchor = "0.15 0.625",
+            rect_maxAnchor = "0.45 0.7",
             rect_upLeft = "10 10",
             rect_downRight = "10 10",
             image = "ButtonNormal",
@@ -90,8 +104,8 @@ EntryScene = {
     },
     ExitButton = {
         UIImage = {
-            rect_minAnchor = "0.35 0.8",
-            rect_maxAnchor = "0.65 0.875",
+            rect_minAnchor = "0.15 0.8",
+            rect_maxAnchor = "0.45 0.875",
             rect_upLeft = "10 10",
             rect_downRight = "10 10",
             image = "ButtonNormal",

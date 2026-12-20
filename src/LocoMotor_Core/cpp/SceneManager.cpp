@@ -32,7 +32,6 @@ LocoMotor::Scene* LocoMotor::SceneManager::createScene(const std::string& name, 
 
 
     if (_activeScene == nullptr) {
-        _activeScene = newScene;
         _toStart = newScene;
     }
     _scenes.insert({ name,newScene });
@@ -65,11 +64,13 @@ void LocoMotor::SceneManager::loadScene(const std::string& path, const std::stri
 
 void LocoMotor::SceneManager::update(float dT) {
     if (_toStart != nullptr) {
+
         if (_activeScene != nullptr) {
             _activeScene->destroy();
         }
         _activeScene = _toStart;
         _toStart->build();
+
         _toStart = nullptr;
     }
     if (_activeScene == nullptr) return; 

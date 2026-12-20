@@ -288,7 +288,7 @@ bool Engine::mainLoop() {
 	const float fixedTimeStep = 16.666f;
 	float fixedTime = 0.f;
 	while (!_exit) {
-		if (_scnManager->getActiveScene() == nullptr) {
+		if (!_scnManager->hasLoadedScene()) {
 			std::cerr << "\033[1;31m" << "No scene has been loaded. Exiting now" << "\033[0m" << std::endl;
 			_exit = true;
 			break;
