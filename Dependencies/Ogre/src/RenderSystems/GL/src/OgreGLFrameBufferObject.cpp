@@ -27,50 +27,45 @@ THE SOFTWARE.
 */
 
 #include "OgreGLFrameBufferObject.h"
-#include "OgreGLPixelFormat.h"
-#include "OgreLogManager.h"
-#include "OgreStringConverter.h"
+#include <sstream>
 #include "OgreRoot.h"
-#include "OgreGLHardwarePixelBuffer.h"
-#include "OgreGLFBORenderTexture.h"
 #include "OgreGLDepthBufferCommon.h"
 #include "OgreGLRenderSystemCommon.h"
 
 namespace Ogre {
 
 //-----------------------------------------------------------------------------
-    GLFrameBufferObject::GLFrameBufferObject(GLFBOManager *manager, uint fsaa):
-        GLFrameBufferObjectCommon(fsaa), mManager(manager)
+GLFrameBufferObject::GLFrameBufferObject(uint fsaa)
+    : GLFrameBufferObjectCommon()
+{
+    auto* rs = static_cast<GLRenderSystemCommon*>(Root::getSingleton().getRenderSystem());
+    mContext = rs->_getCurrentContext();
+
+    mNumSamples = fsaa;
+    // Generate framebuffer object
+    glGenFramebuffersEXT(1, &mFB);
+    // check multisampling
+    if (GLAD_GL_EXT_framebuffer_blit && GLAD_GL_EXT_framebuffer_multisample)
     {
-        // Generate framebuffer object
-        glGenFramebuffersEXT(1, &mFB);
-        // check multisampling
-        if (GLAD_GL_EXT_framebuffer_blit && GLAD_GL_EXT_framebuffer_multisample)
-        {
-            // check samples supported
-            GLint maxSamples;
-            glGetIntegerv(GL_MAX_SAMPLES_EXT, &maxSamples);
-            mNumSamples = std::min(mNumSamples, (GLsizei)maxSamples);
-        }
-        else
-        {
-            mNumSamples = 0;
-        }
-        // will we need a second FBO to do multisampling?
-        if (mNumSamples)
-        {
-            glGenFramebuffersEXT(1, &mMultisampleFB);
-        }
-        else
-        {
-            mMultisampleFB = 0;
-        }
+        // check samples supported
+        GLint maxSamples;
+        glGetIntegerv(GL_MAX_SAMPLES_EXT, &maxSamples);
+        mNumSamples = std::min(mNumSamples, (GLsizei)maxSamples);
+    }
+    else
+    {
+        mNumSamples = 0;
+    }
+    // will we need a second FBO to do multisampling?
+    if (mNumSamples)
+    {
+        glGenFramebuffersEXT(1, &mMultisampleFB);
+    }
     }
     GLFrameBufferObject::~GLFrameBufferObject()
     {
-        mManager->releaseRenderBuffer(mDepth);
-        mManager->releaseRenderBuffer(mStencil);
-        mManager->releaseRenderBuffer(mMultisampleColourBuffer);
+        mRTTManager->releaseRenderBuffer(mDepth);
+        mRTTManager->releaseRenderBuffer(mStencil);
         // Delete framebuffer object
         glDeleteFramebuffersEXT(1, &mFB);        
         if (mMultisampleFB)
@@ -80,9 +75,10 @@ namespace Ogre {
     void GLFrameBufferObject::initialise()
     {
         // Release depth and stencil, if they were bound
-        mManager->releaseRenderBuffer(mDepth);
-        mManager->releaseRenderBuffer(mStencil);
-        mManager->releaseRenderBuffer(mMultisampleColourBuffer);
+        mRTTManager->releaseRenderBuffer(mDepth);
+        mRTTManager->releaseRenderBuffer(mStencil);
+        mRTTManager->releaseRenderBuffer(mMultisampleColourBuffer[0]);
+
         // First buffer must be bound
         if(!mColour[0].buffer)
         {
@@ -135,24 +131,11 @@ namespace Ogre {
             }
         }
 
-        // Now deal with depth / stencil
         if (mMultisampleFB && !PixelUtil::isDepth(getFormat()))
         {
             // Bind multisample buffer
             glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, mMultisampleFB);
-
-            // Create AA render buffer (colour)
-            // note, this can be shared too because we blit it to the final FBO
-            // right after the render is finished
-            mMultisampleColourBuffer = mManager->requestRenderBuffer(format, width, height, mNumSamples);
-
-            // Attach it, because we won't be attaching below and non-multisample has
-            // actually been attached to other FBO
-            mMultisampleColourBuffer.buffer->bindToFramebuffer(GL_COLOR_ATTACHMENT0_EXT, 
-                mMultisampleColourBuffer.zoffset);
-
-            // depth & stencil will be dealt with below
-
+            createAndBindRenderBuffer(format, width, height);
         }
 
         // Depth buffer is not handled here anymore.
@@ -188,10 +171,7 @@ namespace Ogre {
         // Check status
         GLuint status;
         status = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT);
-        
-        // Bind main buffer
-        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
-        
+
         switch(status)
         {
         case GL_FRAMEBUFFER_COMPLETE_EXT:

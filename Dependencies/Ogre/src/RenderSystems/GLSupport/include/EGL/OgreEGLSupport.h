@@ -30,6 +30,17 @@ THE SOFTWARE.
 #ifndef __EGLSupport_H__
 #define __EGLSupport_H__
 
+#ifndef OGRE_WAYLAND
+// Tell EGL that we are using X11 (to select the appropriate definitions)
+#define USE_X11
+#else
+// Tell EGL to not include X11 headers
+#define EGL_NO_X11
+// Tell EGL that we are using wayland
+#ifndef WL_EGL_PLATFORM
+#define WL_EGL_PLATFORM 1
+#endif
+#endif
 
 #include "OgreGLNativeSupport.h"
 #include <EGL/egl.h>
@@ -70,6 +81,8 @@ namespace Ogre {
 
             bool hasEGL15;
             void initialiseExtensions();
+            /// terminate the display before the native one it was created from is closed
+            void releaseGLDisplay();
         public:
             EGLSupport(int profile);
 
@@ -94,6 +107,7 @@ namespace Ogre {
             GLPBuffer* createPBuffer(PixelComponentType format, size_t width, size_t height) override;
 
             ::EGLConfig getGLConfigFromContext(::EGLContext context);
+            ::EGLConfig getGLConfigFromContext(::EGLDisplay display, ::EGLContext context);
             ::EGLConfig selectGLConfig (const EGLint* minAttribs, const EGLint *maxAttribs);
             void switchMode(void);
             virtual void switchMode(uint& width, uint& height, short& frequency) {}

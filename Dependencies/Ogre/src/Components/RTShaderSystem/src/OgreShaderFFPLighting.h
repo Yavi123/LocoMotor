@@ -143,9 +143,9 @@ protected:
     void addGlobalIlluminationInvocation(const FunctionStageRef& stage);
             
     /** 
-    Internal method that adds per light illumination component functions invocations.
+    Internal method that adds illumination component functions invocations.
     */
-    void addIlluminationInvocation(int i, const FunctionStageRef& stage);
+    void addIlluminationInvocation(const FunctionStageRef& stage, const ParameterPtr& lights);
 
 
     // Track per vertex colour type.
@@ -208,7 +208,7 @@ public:
     /** 
     @see SubRenderStateFactory::createInstance.
     */
-    SubRenderState* createInstance(ScriptCompiler* compiler, PropertyAbstractNode* prop, Pass* pass, SGScriptTranslator* translator) override;
+    SubRenderState* createInstance(const ScriptProperty& prop, Pass* pass, SGScriptTranslator* translator) override;
 
     /** 
     @see SubRenderStateFactory::writeInstance.

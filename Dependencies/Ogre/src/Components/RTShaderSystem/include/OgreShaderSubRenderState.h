@@ -76,6 +76,8 @@ _OgreRTSSExport extern const String SRS_TRIPLANAR_TEXTURING;
 _OgreRTSSExport extern const String SRS_LAYERED_BLENDING;
 /// Include skinning calculations for Skeletal Animation in the shader to move computations to the GPU
 _OgreRTSSExport extern const String SRS_HARDWARE_SKINNING;
+/// Enable clustered light culling and per-fragment light list generation
+_OgreRTSSExport extern const String SRS_CLUSTERED_LIGHT_CULLING;
 
 /** This class is the base interface of sub part from a shader based rendering pipeline.
 * All sub parts implementations should derive from it and implement the needed methods.
@@ -139,10 +141,16 @@ public:
     */
     virtual void updateGpuProgramsParams(Renderable* rend, const Pass* pass,  const AutoParamDataSource* source,  const LightList* pLightList) { }
 
-    /** Called before adding this sub render state to the given render state.
+    /** Called once the target render state has been composed for a pass.
     Allows this sub render state class to configure specific parameters depending on source pass or parent render state.
     Return of false value will cause canceling the add operation.
-    @param renderState The target render state container this sub render state is about to be added.    
+
+    The target render state already contains the sub render states of the scheme and of the pass, with
+    overrides (same type or same FFP stage) resolved. Use @ref RenderState::getSubRenderState to check which
+    other sub render states will be part of the generated program; a sub render state that is overridden is
+    never instantiated and thus never called. Do not rely on the pass being modified by the
+    @c preAddToRenderState of another sub render state, as the call order is not defined.
+    @param renderState The target render state container this sub render state is part of.
     @param srcPass The source pass.
     @param dstPass The destination pass.
     */
@@ -291,22 +299,34 @@ public:
     /** Create an instance of the SubRenderState based on script properties.    
     This method is called in the context of script parsing and let this factory
     the opportunity to create custom SubRenderState instances based on extended script properties.
-    @param compiler The compiler instance.
-    @param prop The abstract property node.
+    @param prop The property
     @param pass The pass that is the parent context of this node.
     @param translator The translator instance holding existing scripts.
     */
+    virtual SubRenderState* createInstance(const ScriptProperty& prop, Pass* pass,
+                                           SGScriptTranslator* translator) OGRE_NODISCARD
+    {
+        return NULL;
+    }
+
+    /// @deprecated
     virtual SubRenderState* createInstance(ScriptCompiler* compiler, PropertyAbstractNode* prop, Pass* pass, SGScriptTranslator* translator) OGRE_NODISCARD 
     { return NULL; }
 
     /** Create an instance of the SubRenderState based on script properties.    
     This method is called in the context of script parsing and let this factory
     the opportunity to create custom SubRenderState instances based on extended script properties.
-    @param compiler The compiler instance.
-    @param prop The abstract property node.
+    @param prop The property
     @param texState The pass that is the parent context of this node.
     @param translator The translator instance holding existing scripts.
     */
+    virtual SubRenderState* createInstance(const ScriptProperty& prop, TextureUnitState* texState,
+                                           SGScriptTranslator* translator) OGRE_NODISCARD
+    {
+        return NULL;
+    }
+
+    /// @deprecated
     virtual SubRenderState* createInstance(ScriptCompiler* compiler, PropertyAbstractNode* prop, TextureUnitState* texState, SGScriptTranslator* translator) OGRE_NODISCARD 
     { return NULL; }
 

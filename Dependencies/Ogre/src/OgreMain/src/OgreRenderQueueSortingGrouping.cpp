@@ -27,6 +27,8 @@ THE SOFTWARE.
 */
 #include "OgreStableHeaders.h"
 #include "OgreRenderQueueSortingGrouping.h"
+#include <algorithm>
+#include <typeinfo>
 
 namespace Ogre {
 namespace {
@@ -42,28 +44,21 @@ namespace {
 
         bool operator()(const RenderablePass& a, const RenderablePass& b) const
         {
-            if (a.renderable == b.renderable)
-            {
-                // Same renderable, sort by pass hash
-                return a.pass->getHash() < b.pass->getHash();
-            }
-            else
-            {
-                // Different renderables, sort by distance
-                Real adist = a.renderable->getSquaredViewDepth(camera);
-                Real bdist = b.renderable->getSquaredViewDepth(camera);
-                if (Math::RealEqual(adist, bdist))
-                {
-                    // Must return deterministic result, doesn't matter what
-                    return a.pass < b.pass;
-                }
-                else
-                {
-                    // Sort DESCENDING by dist (i.e. far objects first)
-                    return (adist > bdist);
-                }
-            }
+            const Real adist = a.renderable->getSquaredViewDepth(camera);
+            const Real bdist = b.renderable->getSquaredViewDepth(camera);
 
+            // Primary key: distance, DESCENDING (far objects first).
+            // Exact compare (no tolerance) so the ordering stays transitive.
+            if (adist != bdist)
+                return adist > bdist;
+
+            // Equal distance: tie-break by pass hash. The hash is content-based
+            // and therefore stable across runs.
+            // If the hashes are also equal we return false here (and so does the
+            // mirrored call comp(b, a)) -> the elements are reported as
+            // *equivalent*, and std::stable_sort preserves their original,
+            // deterministic input order.
+            return a.pass->getHash() < b.pass->getHash();
         }
     };
 
@@ -358,10 +353,33 @@ namespace {
                     DistanceSortDescendingLess(cam));
             }
         }
+        else if (mOrganisationMode & OM_PASS_GROUP)
+        {
+            // cluster by submesh
+            for(auto& it : mGrouped)
+            {
+                auto instanced = it.first->hasVertexProgram() && it.first->getVertexProgram()->isInstancingIncluded();
+                if (!instanced)
+                    continue;
 
-        // Nothing needs to be done for pass groups, they auto-organise
-
+                // a sort instead of a map of lists, which allocated per SubMesh every frame
+                std::vector<std::pair<SubMesh*, Renderable*>> bySubMesh;
+                bySubMesh.reserve(it.second.size());
+                for (auto* rend : it.second)
+                {
+                    // as dynamic_cast, without walking the class hierarchy: SubEntity is never derived from
+                    auto subEntity = typeid(*rend) == typeid(SubEntity) ? static_cast<SubEntity*>(rend) : nullptr;
+                    bySubMesh.emplace_back(subEntity ? subEntity->getSubMesh() : 0, rend);
+                }
+                std::stable_sort(bySubMesh.begin(), bySubMesh.end(),
+                                 [](const std::pair<SubMesh*, Renderable*>& a,
+                                    const std::pair<SubMesh*, Renderable*>& b) { return a.first < b.first; });
+                for (size_t i = 0; i < bySubMesh.size(); i++)
+                    it.second[i] = bySubMesh[i].second;
+            }
+        }
     }
+
     //-----------------------------------------------------------------------
     void QueuedRenderableCollection::addRenderable(Pass* pass, Renderable* rend)
     {
@@ -377,7 +395,10 @@ namespace {
             // Note that this pass and list are never destroyed until the
             // engine shuts down, or a pass is destroyed or has it's hash
             // recalculated, although the lists will be cleared
-            PassGroupRenderableMap::iterator i = mGrouped.emplace(pass, RenderableList()).first;
+            // look up first: emplace allocates a node even if the pass is already there
+            PassGroupRenderableMap::iterator i = mGrouped.find(pass);
+            if (i == mGrouped.end())
+                i = mGrouped.emplace(pass, RenderableList()).first;
 
             // Insert renderable
             i->second.push_back(rend);

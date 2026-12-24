@@ -8,7 +8,7 @@
 #include "RTSLib_LTC.glsl"
 #endif
 
-#ifdef OGRE_GLSLES
+#ifdef OGRE_RELAXED_PRECISION
     // min roughness such that (MIN_PERCEPTUAL_ROUGHNESS^4) > 0 in fp16 (i.e. 2^(-14/4), rounded up)
     #define MIN_PERCEPTUAL_ROUGHNESS 0.089
 #else
@@ -29,6 +29,7 @@ struct PixelParams
     vec3  f0;
     vec3  dfg;
     vec3  energyCompensation;
+    float ambientOcclusion;
 };
 
 float clampNoV(float NoV) {
@@ -80,7 +81,7 @@ float V_SmithGGXCorrelated(float roughness, float NoV, float NoL) {
 }
 
 // https://google.github.io/filament/Filament.md.html#materialsystem/specularbrdf/normaldistributionfunction(speculard)
-float D_GGX(float roughness, float NoH, const vec3 h, const vec3 n) {
+float D_GGX(float roughness, float32_t NoH, const vec3 h, const vec3 n) {
     // Walter et al. 2007, "Microfacet Models for Refraction through Rough Surfaces"
 
     // In mediump, there are two problems computing 1.0 - NoH^2
@@ -94,7 +95,7 @@ float D_GGX(float roughness, float NoH, const vec3 h, const vec3 n) {
     // This computes 1.0 - NoH^2 directly (which is close to zero in the highlights and has
     // enough precision).
     // Overall this yields better performance, keeping all computations in mediump
-#ifdef OGRE_GLSLES
+#ifdef OGRE_RELAXED_PRECISION
     vec3 NxH = cross(n, h);
     float oneMinusNoHSquared = dot(NxH, NxH);
 #else
@@ -108,30 +109,33 @@ float D_GGX(float roughness, float NoH, const vec3 h, const vec3 n) {
 }
 
 vec3 evaluateLight(
-                in vec3 vNormal,
-                in vec3 viewPos,
-                in vec4 lightPos,
+                in f32vec3 vNormal,
+                in f32vec3 viewPos,
+                in vec3 vView,
+                in f32vec4 lightPos,
                 in vec3 lightColor,
-                in vec4 pointParams,
-                in vec4 vLightDirView,
-                in vec4 spotParams,
+                in f32vec4 pointParams,
+                in f32vec4 vLightDirView,
+                in f32vec4 spotParams,
                 in PixelParams pixel)
 {
-    vec3 vLightView = lightPos.xyz;
-    float fLightD = 0.0;
+    f32vec3 vLightView = lightPos.xyz;
+    float atten = 1.0;
 
     if (lightPos.w != 0.0)
     {
         vLightView -= viewPos; // to light
-        fLightD     = length(vLightView);
+        float fLightD     = length(vLightView);
 
         if(fLightD > pointParams.x)
             return vec3_splat(0.0);
+
+        atten *= getDistanceAttenuation(pointParams, fLightD);
     }
 
 	vLightView		   = normalize(vLightView);
 
-	vec3 vNormalView = normalize(vNormal);
+	f32vec3 vNormalView = normalize(vNormal);
 	float NoL		 = saturate(dot(vNormalView, vLightView));
 
     if(NoL <= 0.0)
@@ -140,24 +144,21 @@ vec3 evaluateLight(
     // https://google.github.io/filament/Filament.md.html#toc5.6.2
     float f90 = saturate(dot(pixel.f0, vec3_splat(50.0 * 0.33)));
 
-	vec3 vView       = -normalize(viewPos);
-
     // https://google.github.io/filament/Filament.md.html#materialsystem/standardmodelsummary
     vec3 h    = normalize(vView + vLightView);
     float NoH = saturate(dot(vNormalView, h));
     float NoV = clampNoV(abs(dot(vNormalView, vView)));
+    float LoH = saturate(dot(vLightView, h));
 
     float V = V_SmithGGXCorrelated(pixel.roughness, NoV, NoL);
-    vec3 F  = F_Schlick(pixel.f0, f90, NoH);
+    vec3 F  = F_Schlick(pixel.f0, f90, LoH);
     float D = D_GGX(pixel.roughness, NoH, h, vNormalView);
 
     vec3 Fr = (D * V) * F;
     vec3 Fd = pixel.diffuseColor * Fd_Lambert();
 
     // https://google.github.io/filament/Filament.md.html#materialsystem/improvingthebrdfs/energylossinspecularreflectance
-    vec3 color = NoL * lightColor * (Fr * pixel.energyCompensation + Fd);
-
-    color *= getDistanceAttenuation(pointParams.yzw, fLightD);
+    vec3 color = NoL * lightColor * (Fr * pixel.energyCompensation + Fd) * atten;
 
     if(spotParams.w != 0.0)
     {
@@ -167,24 +168,29 @@ vec3 evaluateLight(
     return color;
 }
 
-void PBR_MakeParams(in vec3 baseColor, in vec2 mrParam, inout PixelParams pixel)
+void PBR_MakeParams(in vec3 baseColor, in vec3 ormParam, out PixelParams pixel)
 {
-    baseColor = pow(baseColor, vec3_splat(2.2));
     pixel.baseColor = baseColor;
 
-    float perceptualRoughness = mrParam.x;
+    pixel.ambientOcclusion = saturate(ormParam.x);
+    float perceptualRoughness = ormParam.y;
     // Clamp the roughness to a minimum value to avoid divisions by 0 during lighting
     pixel.perceptualRoughness = clamp(perceptualRoughness, MIN_PERCEPTUAL_ROUGHNESS, 1.0);
     // Remaps the roughness to a perceptually linear roughness (roughness^2)
     pixel.roughness = perceptualRoughnessToRoughness(pixel.perceptualRoughness);
 
-    float metallic = saturate(mrParam.y);
-    pixel.f0 = computeF0(baseColor, metallic, 0.04);
+    float metallic = saturate(ormParam.z);
+    pixel.f0 = computeF0(baseColor, metallic, 0.04); // using fixed IOR of 1.5 as per glTF spec
     pixel.diffuseColor = computeDiffuseColor(baseColor, metallic);
 
     pixel.dfg = vec3_splat(0.5); // use full f0 for energy compensation
     pixel.energyCompensation = vec3_splat(0.0); // will be set later
 }
+
+#ifndef USE_FROXELS
+#define CURRENT_LIGHT_COUNT LIGHT_COUNT
+#define GET_LIGHT_INDEX(n) n
+#endif
 
 #if LIGHT_COUNT > 0
 void PBR_Lights(
@@ -195,25 +201,29 @@ void PBR_Lights(
                 in sampler2D ltcLUT1,
                 in sampler2D ltcLUT2,
 #endif
+#ifdef USE_FROXELS
+				in FroxelLights lights,
+#endif
                 in vec3 vNormal,
-                in vec3 viewPos,
+                in f32vec3 viewPos,
                 in vec4 ambient,
-                in vec4 lightPos[LIGHT_COUNT],
-                in vec4 lightColor[LIGHT_COUNT],
-                in vec4 pointParams[LIGHT_COUNT],
-                in vec4 vLightDirView[LIGHT_COUNT],
-                in vec4 spotParams[LIGHT_COUNT],
-                in PixelParams pixel,
+                in f32vec4 lightPos[LIGHT_COUNT],
+                in f32vec4 lightColor[LIGHT_COUNT],
+                in f32vec4 pointParams[LIGHT_COUNT],
+                in f32vec4 vLightDirView[LIGHT_COUNT],
+                in f32vec4 spotParams[LIGHT_COUNT],
+                inout PixelParams pixel,
                 inout vec3 vOutColour)
 {
-    vOutColour = pow(vOutColour, vec3_splat(2.2)); // gamma to linear
-
     // Energy compensation for multiple scattering in a microfacet model
     // See "Multiple-Scattering Microfacet BSDFs with the Smith Model"
     pixel.energyCompensation = 1.0 + pixel.f0 * (1.0 / pixel.dfg.y - 1.0);
 
-    for(int i = 0; i < LIGHT_COUNT; i++)
+    vec3 vView = -normalize(viewPos);
+
+    for(int n = 0; n < CURRENT_LIGHT_COUNT; n++)
     {
+        int i = GET_LIGHT_INDEX(n);
 #ifdef HAVE_AREA_LIGHTS
         if(spotParams[i].w == 2.0)
         {
@@ -226,7 +236,7 @@ void PBR_Lights(
             continue;
         }
 #endif
-        vec3 lightVal = evaluateLight(vNormal, viewPos, lightPos[i], lightColor[i].xyz, pointParams[i], vLightDirView[i], spotParams[i],
+        vec3 lightVal = evaluateLight(vNormal, viewPos, vView, lightPos[i], lightColor[i].xyz, pointParams[i], vLightDirView[i], spotParams[i],
                         pixel);
 
 #ifdef SHADOWLIGHT_COUNT
@@ -235,12 +245,7 @@ void PBR_Lights(
 #endif
         vOutColour += lightVal;
     }
-
-    vOutColour += pixel.baseColor * pow(ambient.rgb, vec3_splat(2.2));
-
-    // linear to gamma
-    vOutColour = pow(vOutColour, vec3_splat(1.0/2.2));
-
-    vOutColour = saturate(vOutColour);
+    // apply ambient occlusion to the indirect (ambient) term only
+    vOutColour += pixel.diffuseColor * ambient.rgb * pixel.ambientOcclusion;
 }
 #endif

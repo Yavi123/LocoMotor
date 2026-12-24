@@ -109,7 +109,7 @@ protected:
     ShaderGenerator* mOwner;
 };
 
-String ShaderGenerator::DEFAULT_SCHEME_NAME     = MSN_SHADERGEN;
+String ShaderGenerator::DEFAULT_SCHEME_NAME     = "ShaderGeneratorDefaultScheme";
 String ShaderGenerator::SGTechnique::UserKey    = "SGTechnique";
 
 //-----------------------------------------------------------------------
@@ -128,8 +128,8 @@ ShaderGenerator& ShaderGenerator::getSingleton()
 //-----------------------------------------------------------------------------
 ShaderGenerator::ShaderGenerator() :
     mActiveSceneMgr(NULL), mShaderLanguage(""),
-    mFSLayer(0), mActiveViewportValid(false), mVSOutputCompactPolicy(VSOCP_LOW),
-    mCreateShaderOverProgrammablePass(false), mIsFinalizing(false)
+    mActiveViewportValid(false), mVSOutputCompactPolicy(VSOCP_LOW),
+    mCreateShaderOverProgrammablePass(false), mIsFinalizing(false), mTargetLinearColours(false)
 {
     mLightCount[0]              = 0;
     mLightCount[1]              = 0;
@@ -159,8 +159,8 @@ ShaderGenerator::ShaderGenerator() :
         LogManager::getSingleton().logWarning("ShaderGenerator: No supported language found. Falling back to 'null'");
     }
 
-    setShaderProfiles(GPT_VERTEX_PROGRAM, "vs_3_0 vs_2_a vs_2_0 vs_1_1");
-    setShaderProfiles(GPT_FRAGMENT_PROGRAM, "ps_3_0 ps_2_a ps_2_b ps_2_0 ps_1_4 ps_1_3 ps_1_2 ps_1_1");
+    setShaderProfiles(GPT_VERTEX_PROGRAM, "vs_4_1 vs_3_0 vs_2_a vs_2_0 vs_1_1");
+    setShaderProfiles(GPT_FRAGMENT_PROGRAM, "ps_4_1 ps_3_0 ps_2_a ps_2_b ps_2_0 ps_1_4 ps_1_3 ps_1_2 ps_1_1");
 }
 
 //-----------------------------------------------------------------------------
@@ -278,6 +278,10 @@ void ShaderGenerator::createBuiltinSRSFactories()
         mBuiltinSRSFactories.push_back(curFactory);
 
         curFactory = OGRE_NEW HardwareSkinningFactory;
+        addSubRenderStateFactory(curFactory);
+        mBuiltinSRSFactories.push_back(curFactory);
+
+        curFactory = OGRE_NEW ClusteredLightCullingFactory;
         addSubRenderStateFactory(curFactory);
         mBuiltinSRSFactories.push_back(curFactory);
     }
@@ -484,10 +488,15 @@ SubRenderState* ShaderGenerator::createSubRenderState(ScriptCompiler* compiler,
     OGRE_LOCK_AUTO_MUTEX;
     SubRenderState* subRenderState = NULL;
 
+    const auto p = prop->getProperty();
     for (auto& s : mSubRenderStateFactories)
     {
         subRenderState = s.second->createInstance(compiler, prop, pass, translator);
-        if (subRenderState != NULL)
+        if (subRenderState)
+            break;
+
+        subRenderState = s.second->createInstance(p, pass, translator);
+        if (subRenderState)
             break;
     }
 
@@ -502,9 +511,15 @@ SubRenderState* ShaderGenerator::createSubRenderState(ScriptCompiler* compiler,
     OGRE_LOCK_AUTO_MUTEX;
     SubRenderState* subRenderState = NULL;
 
+
+    const auto p = prop->getProperty();
     for (auto& s : mSubRenderStateFactories)
     {
         subRenderState = s.second->createInstance(compiler, prop, texState, translator);
+        if (subRenderState != NULL)
+            break;
+
+        subRenderState = s.second->createInstance(p, texState, translator);
         if (subRenderState != NULL)
             break;
     }
@@ -518,30 +533,24 @@ void ShaderGenerator::createScheme(const String& schemeName)
     createOrRetrieveScheme(schemeName);
 }
 
-//-----------------------------------------------------------------------------
-RenderState* ShaderGenerator::getRenderState(const String& schemeName)
+ShaderGenerator::SGScheme* ShaderGenerator::getScheme(const String& name) const
 {
     OGRE_LOCK_AUTO_MUTEX;
 
-    SGSchemeIterator itFind = mSchemeEntriesMap.find(schemeName);
-
-    if (itFind == mSchemeEntriesMap.end())
-    {
-        OGRE_EXCEPT(Exception::ERR_ITEM_NOT_FOUND,
-            "A scheme named'" + schemeName + "' doesn't exists.",
-            "ShaderGenerator::getRenderState");
-    }
-
-    return itFind->second->getRenderState();
+    auto itFind = mSchemeEntriesMap.find(name);
+    return itFind == mSchemeEntriesMap.end() ? nullptr : itFind->second;
 }
 
 //-----------------------------------------------------------------------------
-bool ShaderGenerator::hasRenderState(const String& schemeName) const
+RenderState* ShaderGenerator::getRenderState(const String& schemeName)
 {
-    OGRE_LOCK_AUTO_MUTEX;
+    if (auto scheme = getScheme(schemeName))
+    {
+        return scheme->getRenderState();
+    }
 
-    SGSchemeConstIterator itFind = mSchemeEntriesMap.find(schemeName);
-    return itFind != mSchemeEntriesMap.end();
+    OGRE_EXCEPT(Exception::ERR_ITEM_NOT_FOUND, "A scheme named'" + schemeName + "' doesn't exists.");
+    return nullptr;
 }
 
 //-----------------------------------------------------------------------------
@@ -579,18 +588,14 @@ RenderState* ShaderGenerator::getRenderState(const String& schemeName,
                                      const String& groupName,
                                      unsigned short passIndex)
 {
-    OGRE_LOCK_AUTO_MUTEX;
-
-    SGSchemeIterator itFind = mSchemeEntriesMap.find(schemeName);
-
-    if (itFind == mSchemeEntriesMap.end())
+    if (auto scheme = getScheme(schemeName))
     {
-        OGRE_EXCEPT(Exception::ERR_ITEM_NOT_FOUND,
-            "A scheme named'" + schemeName + "' doesn't exists.",
-            "ShaderGenerator::getRenderState");
+        return scheme->getRenderState(materialName, groupName, passIndex);
     }
 
-    return itFind->second->getRenderState(materialName, groupName, passIndex);
+    OGRE_EXCEPT(Exception::ERR_ITEM_NOT_FOUND, "A scheme named'" + schemeName + "' doesn't exists.");
+
+    return nullptr;
 }
 
 //-----------------------------------------------------------------------------
@@ -709,9 +714,9 @@ bool ShaderGenerator::hasShaderBasedTechnique(const String& materialName,
 //-----------------------------------------------------------------------------
 static bool hasFixedFunctionPass(Technique* tech)
 {
-    for (unsigned short i=0; i < tech->getNumPasses(); ++i)
+    for (const auto& p : tech->getPasses())
     {
-        if (!tech->getPass(i)->isProgrammable())
+        if (!p->isProgrammable())
         {
             return true;
         }
@@ -722,10 +727,9 @@ static bool hasFixedFunctionPass(Technique* tech)
 static Technique* findSourceTechnique(const Material& mat, const String& srcTechniqueSchemeName, bool overProgrammable)
 {
     // Find the source technique
-    for (auto *t : mat.getTechniques())
+    for (auto *t : mat.getSupportedTechniques())
     {
-        if (t->getSchemeName() == srcTechniqueSchemeName && t->isSupported() &&
-            (hasFixedFunctionPass(t) || overProgrammable))
+        if (t->getSchemeName() == srcTechniqueSchemeName && (hasFixedFunctionPass(t) || overProgrammable))
         {
             return t;
         }
@@ -815,13 +819,10 @@ bool ShaderGenerator::removeShaderBasedTechnique(const Technique* srcTech, const
     OGRE_LOCK_AUTO_MUTEX;
 
     // Make sure scheme exists.
-    SGSchemeIterator itScheme = mSchemeEntriesMap.find(dstTechniqueSchemeName);
-    SGScheme* schemeEntry = NULL;
+    SGScheme* schemeEntry = getScheme(dstTechniqueSchemeName);
 
-    if (itScheme == mSchemeEntriesMap.end())
+    if (!schemeEntry)
         return false;
-
-    schemeEntry = itScheme->second;
 
     // Find the material entry.
     Material* srcMat = srcTech->getParent();
@@ -931,8 +932,10 @@ bool ShaderGenerator::cloneShaderBasedTechniques(Material& srcMat, Material& dst
         if (schemesToRemove.find(pDstTech->_getSchemeIndex()) != schemesToRemove.end())
         {
             dstMat.removeTechnique(ti);
+            dstMat._notifyNeedsRecompile();
         }
     }
+    dstMat.prepare(); // ensure supported techniques are compiled, after removing techniques
 
     //
     // Clone the render states from source to destination
@@ -956,22 +959,22 @@ bool ShaderGenerator::cloneShaderBasedTechniques(Material& srcMat, Material& dst
             if (createShaderBasedTechnique(dstMat, srcFromTechniqueScheme, srcToTechniqueScheme))
             {
                 //check for custom render states in the source material
-                unsigned short passCount =  t->getSourceTechnique()->getNumPasses();
+                unsigned short passCount = t->getSourceTechnique()->getNumPasses();
                 for(unsigned short pi = 0 ; pi < passCount ; ++pi)
                 {
                     if (t->hasRenderState(pi))
                     {
+                        // copy non-FFP marks
+                        auto any = t->getSourceTechnique()->getPass(pi)->getUserObjectBindings().getUserAny("_RTSS_nonFFP_TUS");
+                        if (auto dstTechnique = findSourceTechnique(dstMat, srcFromTechniqueScheme, false))
+                            dstTechnique->getPass(pi)->getUserObjectBindings().setUserAny("_RTSS_nonFFP_TUS", any);
+
                         //copy the custom render state from the source material to the destination material
                         RenderState* srcRenderState = t->getRenderState(pi);
                         RenderState* dstRenderState = getRenderState(srcToTechniqueScheme, dstMat, pi);
 
-                        const SubRenderStateList& srcSubRenderState =
-                            srcRenderState->getSubRenderStates();
-
-                        SubRenderStateList::const_iterator itSubState = srcSubRenderState.begin(), itSubStateEnd = srcSubRenderState.end();
-                        for(;itSubState != itSubStateEnd ; ++itSubState)
+                        for(SubRenderState* srcSubState : srcRenderState->getSubRenderStates())
                         {
-                            SubRenderState* srcSubState = *itSubState;
                             SubRenderState* dstSubState = createSubRenderState(srcSubState->getType());
                             (*dstSubState) = (*srcSubState);
                             dstRenderState->addTemplateSubRenderState(dstSubState);
@@ -1033,81 +1036,41 @@ void ShaderGenerator::preFindVisibleObjects(SceneManager* source,
 }
 
 //-----------------------------------------------------------------------------
-void ShaderGenerator::invalidateScheme(const String& schemeName)
+bool ShaderGenerator::validateScheme(const String& schemeName) const
 {
-    OGRE_LOCK_AUTO_MUTEX;
+    if (auto scheme = getScheme(schemeName))
+    {
+        scheme->validate();
+        return true;
+    }
 
-    SGSchemeIterator itScheme = mSchemeEntriesMap.find(schemeName);
-
-    if (itScheme != mSchemeEntriesMap.end())
-        itScheme->second->invalidate();
-
+    return false;
 }
 
 //-----------------------------------------------------------------------------
-bool ShaderGenerator::validateScheme(const String& schemeName)
+bool ShaderGenerator::validateMaterial(const String& schemeName, const String& materialName,
+                                       const String& groupName) const
 {
-    OGRE_LOCK_AUTO_MUTEX;
+    if (auto scheme = getScheme(schemeName))
+    {
+        scheme->validate(materialName, groupName);
+        return true;
+    }
 
-    SGSchemeIterator itScheme = mSchemeEntriesMap.find(schemeName);
-
-    // No such scheme exists.
-    if (itScheme == mSchemeEntriesMap.end())
-        return false;
-
-    itScheme->second->validate();
-
-    return true;
+    return false;
 }
 
 //-----------------------------------------------------------------------------
-void ShaderGenerator::invalidateMaterial(const String& schemeName, const String& materialName, const String& groupName)
+bool ShaderGenerator::validateMaterialIlluminationPasses(const String& schemeName, const String& materialName,
+                                                         const String& groupName) const
 {
-    OGRE_LOCK_AUTO_MUTEX;
+    if (auto scheme = getScheme(schemeName))
+    {
+        scheme->validateIlluminationPasses(materialName, groupName);
+        return true;
+    }
 
-    SGSchemeIterator itScheme = mSchemeEntriesMap.find(schemeName);
-
-    if (itScheme != mSchemeEntriesMap.end())
-        itScheme->second->invalidate(materialName, groupName);
-}
-
-//-----------------------------------------------------------------------------
-bool ShaderGenerator::validateMaterial(const String& schemeName, const String& materialName, const String& groupName)
-{
-    OGRE_LOCK_AUTO_MUTEX;
-
-    SGSchemeIterator itScheme = mSchemeEntriesMap.find(schemeName);
-
-    // No such scheme exists.
-    if (itScheme == mSchemeEntriesMap.end())
-        return false;
-
-    return itScheme->second->validate(materialName, groupName);
-}
-
-//-----------------------------------------------------------------------------
-void ShaderGenerator::invalidateMaterialIlluminationPasses(const String& schemeName, const String& materialName, const String& groupName)
-{
-	OGRE_LOCK_AUTO_MUTEX;
-
-	SGSchemeIterator itScheme = mSchemeEntriesMap.find(schemeName);
-
-	if(itScheme != mSchemeEntriesMap.end())
-		itScheme->second->invalidateIlluminationPasses(materialName, groupName);
-}
-
-//-----------------------------------------------------------------------------
-bool ShaderGenerator::validateMaterialIlluminationPasses(const String& schemeName, const String& materialName, const String& groupName)
-{
-	OGRE_LOCK_AUTO_MUTEX;
-
-	SGSchemeIterator itScheme = mSchemeEntriesMap.find(schemeName);
-
-	// No such scheme exists.
-	if(itScheme == mSchemeEntriesMap.end())
-		return false;
-
-	return itScheme->second->validateIlluminationPasses(materialName, groupName);
+    return false;
 }
 
 //-----------------------------------------------------------------------------
@@ -1195,18 +1158,19 @@ void ShaderGenerator::setShaderCachePath( const String& cachePath )
         {
             // Make sure this is a valid writable path.
             String outTestFileName(mShaderCachePath + "ShaderGenerator.tst");
-            std::ofstream outFile(outTestFileName.c_str());
-
-            if (!outFile)
+            try
+            {
+                Root::createFileStream(outTestFileName, "", true)->close();
+            }
+            catch (const Exception&)
             {
                 OGRE_EXCEPT(Exception::ERR_CANNOT_WRITE_TO_FILE,
                     "Could not create output files in the given shader cache path '" + mShaderCachePath,
                     "ShaderGenerator::setShaderCachePath");
             }
 
-            // Close and remove the test file.
-            outFile.close();
-            remove(outTestFileName.c_str());
+            // Remove the test file.
+            FileSystemLayer::removeFile(outTestFileName);
         }
     }
 }
@@ -1372,17 +1336,28 @@ void ShaderGenerator::SGPass::buildTargetRenderState()
     targetRenderState->setLightCount(lightCount);
     targetRenderState->setHaveAreaLights(haveAreaLights);
 
-    // Link the target render state with the scheme render state of the shader generator.
-    if (renderStateGlobal != NULL)
+    // Merge the custom render state of this pass into the scheme render state of the shader
+    // generator before linking, so the sub render states only check whether they apply once it is
+    // settled which of them the custom render state replaces.
+    RenderState templateRenderState;
+    for (const RenderState* renderState : {renderStateGlobal, static_cast<const RenderState*>(mCustomRenderState)})
     {
-        targetRenderState->link(*renderStateGlobal, mSrcPass, mDstPass);
+        if (!renderState)
+            continue;
+        for (auto subRenderState : renderState->getSubRenderStates())
+        {
+            auto merged = templateRenderState.getSubRenderStates();
+            for (auto other : merged)
+            {
+                if (overridesSubRenderState(subRenderState, other))
+                    templateRenderState.removeSubRenderState(other);
+            }
+            auto copy = ShaderGenerator::getSingleton().createSubRenderState(subRenderState->getType());
+            *copy = *subRenderState;
+            templateRenderState.addTemplateSubRenderState(copy);
+        }
     }
-
-    // Link the target render state with the custom render state of this pass if exists.
-    if (mCustomRenderState != NULL)
-    {
-        targetRenderState->link(*mCustomRenderState, mSrcPass, mDstPass);
-    }
+    targetRenderState->link(templateRenderState, mSrcPass, mDstPass);
 
     targetRenderState->acquirePrograms(mDstPass);
     mDstPass->getUserObjectBindings().setUserAny(TargetRenderState::UserKey, targetRenderState);
@@ -1761,11 +1736,18 @@ void ShaderGenerator::SGScheme::synchronizeWithFogSettings()
 {
     SceneManager* sceneManager = ShaderGenerator::getSingleton().getActiveSceneManager();
 
-    if (sceneManager != NULL && sceneManager->getFogMode() != mFogMode)
+    if (sceneManager == NULL)
+        return;
+
+    // Like the light count, only invalidate when fog appears or its mode changes: a scene
+    // manager without fog renders the fogged shaders without fog through the neutral fog_params
+    // (see AutoParamDataSource::setFog), so dropping fog does not rebuild every technique.
+    FogMode fogMode = sceneManager->getFogMode();
+    if (fogMode != FOG_NONE && fogMode != mFogMode)
     {
         LogManager::getSingleton().stream(LML_TRIVIAL)
             << "RTSS: invalidating scheme " << mName << " - fog settings changed";
-        mFogMode = sceneManager->getFogMode();
+        mFogMode = fogMode;
         invalidate();
     }
 }

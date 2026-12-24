@@ -29,7 +29,6 @@ Copyright (c) 2000-2014 Torus Knot Software Ltd
 #include "OgreGpuProgramParams.h"
 #include "OgreGpuProgramManager.h"
 #include "OgreDualQuaternion.h"
-#include "OgreRenderTarget.h"
 
 namespace Ogre
 {
@@ -69,6 +68,7 @@ namespace Ogre
         AutoConstantDefinition(ACT_INVERSE_WORLDVIEWPROJ_MATRIX,       "inverse_worldviewproj_matrix",      16, ET_REAL, ACDT_NONE),
         AutoConstantDefinition(ACT_TRANSPOSE_WORLDVIEWPROJ_MATRIX,     "transpose_worldviewproj_matrix",    16, ET_REAL, ACDT_NONE),
         AutoConstantDefinition(ACT_INVERSE_TRANSPOSE_WORLDVIEWPROJ_MATRIX, "inverse_transpose_worldviewproj_matrix", 16, ET_REAL, ACDT_NONE),
+        AutoConstantDefinition(ACT_WORLDVIEWPROJ_MATRIX_ARRAY,          "worldviewproj_matrix_array",        16, ET_REAL, ACDT_INT),
 
         AutoConstantDefinition(ACT_RENDER_TARGET_FLIPPING,          "render_target_flipping",         1, ET_REAL, ACDT_NONE),
         AutoConstantDefinition(ACT_VERTEX_WINDING,          "vertex_winding",         1, ET_REAL, ACDT_NONE),
@@ -185,6 +185,10 @@ namespace Ogre
         AutoConstantDefinition(ACT_LIGHT_CUSTOM,        "light_custom", 4, ET_REAL, ACDT_INT),
         AutoConstantDefinition(ACT_POINT_PARAMS,                    "point_params",                   4, ET_REAL, ACDT_NONE),
         AutoConstantDefinition(ACT_MATERIAL_LOD_INDEX,       "material_lod_index",             1, ET_INT, ACDT_NONE),
+        AutoConstantDefinition(ACT_FROXEL_TILE_PARAMS,   "froxel_tile_params",   4, ET_REAL, ACDT_NONE),
+        AutoConstantDefinition(ACT_FROXEL_DEPTH_PARAMS, "froxel_depth_params", 4, ET_REAL, ACDT_NONE),
+        AutoConstantDefinition(ACT_FROXEL_GRID, "froxel_grid", 4096, ET_INT, ACDT_NONE),
+        AutoConstantDefinition(ACT_FROXEL_RECORDS, "froxel_records", 4096, ET_INT, ACDT_NONE),
 
         // NOTE: new auto constants must be added before this line, as the following are merely aliases
         // to allow legacy world_ names in scripts
@@ -322,10 +326,8 @@ namespace Ogre
     //      GpuSharedParameters Methods
     //-----------------------------------------------------------------------------
     GpuSharedParameters::GpuSharedParameters(const String& name)
-        :mName(name)
-        , mVersion(0), mOffset(0), mDirty(false)
+        : mName(name), mVersion(0), mOffset(0), mDirty(false), mUseLinearColours(false)
     {
-
     }
     //-----------------------------------------------------------------------------
     size_t GpuSharedParameters::calculateSize(void) const
@@ -401,6 +403,84 @@ namespace Ogre
 
         ++mVersion;
     }
+    void GpuSharedParameters::setAutoConstant(const String& name, GpuProgramParameters::AutoConstantType acType)
+    {
+        auto& def = mNamedConstants.map[name];
+        mAutoConstants.push_back({def.physicalIndex, acType, def.arraySize, def.elementSize});
+        // no version increment, as this is not a change to the buffer layout
+    }
+    void GpuSharedParameters::_updateAutoParam(AutoConstantEntry& entry, const char* data, uint32 size)
+    {
+        auto hash = FastHash(data, size);
+        if (hash != entry.hash)
+        {
+            if(mUseLinearColours && entry.acType == GpuProgramParameters::ACT_LIGHT_DIFFUSE_COLOUR_POWER_SCALED_ARRAY)
+            {
+                auto colours = reinterpret_cast<const ColourValue*>(data);
+                for (size_t i = 0; i < entry.arraySize; ++i)
+                {
+                    memcpy(&mConstants[entry.physicalIndex + i * sizeof(ColourValue)], colours[i].gammaToLinear().ptr(),
+                           sizeof(ColourValue));
+                }
+            }
+            else
+            {
+                memcpy(&mConstants[entry.physicalIndex], data, size);
+            }
+            entry.hash = hash;
+            _markDirty();
+        }
+    }
+    void GpuSharedParameters::_updateAutoParams(const AutoParamDataSource* source)
+    {
+        for(auto& ac : mAutoConstants)
+        {
+            const char* data = nullptr;
+            uint32 size = 0;
+            switch (ac.acType)
+            {
+            case GpuProgramParameters::ACT_FROXEL_GRID:
+            {
+                const auto& froxelGrid = source->getFroxelGrid();
+                size = std::min(froxelGrid.size(), ac.arraySize * ac.elementCount) * sizeof(uint32);
+                data = (const char*)froxelGrid.data();
+            }
+            break;
+            case GpuProgramParameters::ACT_FROXEL_RECORDS:
+            {
+                const auto& froxelRecords = source->getFroxelRecords();
+                size = std::min(froxelRecords.size(), ac.arraySize * ac.elementCount) * sizeof(uint32);
+                data = (const char*)froxelRecords.data();
+            }
+            break;
+            case GpuProgramParameters::ACT_LIGHT_POSITION_VIEW_SPACE_ARRAY:
+                data = (const char*)source->getLightPositionViewSpaceArray(ac.arraySize);
+                size = ac.arraySize * ac.elementCount * sizeof(float);
+                break;
+            case GpuProgramParameters::ACT_LIGHT_DIRECTION_VIEW_SPACE_ARRAY:
+                data = (const char*)source->getLightDirectionViewSpaceArray(ac.arraySize);
+                size = ac.arraySize * ac.elementCount * sizeof(float);
+                break;
+            case GpuProgramParameters::ACT_LIGHT_ATTENUATION_ARRAY:
+                data = (const char*)source->getLightAttenuationArray(ac.arraySize);
+                size = ac.arraySize * ac.elementCount * sizeof(float);
+                break;
+            case GpuProgramParameters::ACT_SPOTLIGHT_PARAMS_ARRAY:
+                data = (const char*)source->getSpotlightParamsArray(ac.arraySize);
+                size = ac.arraySize * ac.elementCount * sizeof(float);
+                break;
+            case GpuProgramParameters::ACT_LIGHT_DIFFUSE_COLOUR_POWER_SCALED_ARRAY:
+                data = (const char*)source->getLightDiffuseColourPowerScaledArray(ac.arraySize);
+                size = ac.arraySize * ac.elementCount * sizeof(float);
+                break;
+            default:
+                continue;
+                break;
+            }
+
+            _updateAutoParam(ac, data, size);
+        }
+    }
     //---------------------------------------------------------------------
     void GpuSharedParameters::removeConstantDefinition(const String& name)
     {
@@ -463,6 +543,7 @@ namespace Ogre
         mNamedConstants.map.clear();
         mNamedConstants.bufferSize = 0;
         mConstants.clear();
+        mAutoConstants.clear();
     }
     //---------------------------------------------------------------------
     GpuConstantDefinitionIterator GpuSharedParameters::getConstantDefinitionIterator(void) const
@@ -486,6 +567,15 @@ namespace Ogre
     {
         return mNamedConstants;
     }
+    std::vector<std::pair<String, GpuConstantDefinition>> GpuSharedParameters::getConstantDefinitionsSorted() const
+    {
+        std::vector<std::pair<String, GpuConstantDefinition>> ordered(mNamedConstants.map.begin(),
+                                                                      mNamedConstants.map.end());
+        std::sort(ordered.begin(), ordered.end(),
+                  [](const auto& a, const auto& b) { return a.second.physicalIndex < b.second.physicalIndex; });
+
+        return ordered;
+    }
     //---------------------------------------------------------------------
     void GpuSharedParameters::setNamedConstant(const String& name, const Matrix4& m)
     {
@@ -499,7 +589,7 @@ namespace Ogre
     //---------------------------------------------------------------------
     void GpuSharedParameters::setNamedConstant(const String& name, const ColourValue& colour)
     {
-        _setNamedConstant(name, colour.ptr(), 4);
+        _setNamedConstant(name, mUseLinearColours ? colour.gammaToLinear().ptr() : colour.ptr(), 4);
     }
     //---------------------------------------------------------------------
     template <typename T> void GpuSharedParameters::_setNamedConstant(const String& name, const T* val, uint32 count)
@@ -597,94 +687,27 @@ namespace Ogre
 
         for (const CopyDataEntry& e : mCopyDataList)
         {
-            if (e.dstDefinition->isFloat())
+            // dst type cannot be double, so src will never be double either
+            if (mParams->getTransposeMatrices() && (e.dstDefinition->constType == GCT_MATRIX_4X4))
             {
                 const float* pSrc = sharedParams->getFloatPointer(e.srcDefinition->physicalIndex);
                 float* pDst = mParams->getFloatPointer(e.dstDefinition->physicalIndex);
 
-                // Deal with matrix transposition here!!!
-                // transposition is specific to the dest param set, shared params don't do it
-                if (mParams->getTransposeMatrices() && (e.dstDefinition->constType == GCT_MATRIX_4X4))
+                // for each matrix that needs to be transposed and copied,
+                for (size_t iMat = 0; iMat < e.dstDefinition->arraySize; ++iMat)
                 {
-                    // for each matrix that needs to be transposed and copied,
-                    for (size_t iMat = 0; iMat < e.dstDefinition->arraySize; ++iMat)
-                    {
-                        for (int row = 0; row < 4; ++row)
-                            for (int col = 0; col < 4; ++col)
-                                pDst[row * 4 + col] = pSrc[col * 4 + row];
-                        pSrc += 16;
-                        pDst += 16;
-                    }
-                }
-                else
-                {
-                    if (e.dstDefinition->elementSize == e.srcDefinition->elementSize)
-                    {
-                        // simple copy
-                        memcpy(pDst, pSrc, sizeof(float) * e.dstDefinition->elementSize * e.dstDefinition->arraySize);
-                    }
-                    else
-                    {
-                        // target params may be padded to 4 elements, shared params are packed
-                        assert(e.dstDefinition->elementSize % 4 == 0);
-                        size_t iterations = e.dstDefinition->elementSize / 4
-                            * e.dstDefinition->arraySize;
-                        assert(iterations > 0);
-                        size_t valsPerIteration = e.srcDefinition->elementSize;
-                        for (size_t l = 0; l < iterations; ++l)
-                        {
-                            memcpy(pDst, pSrc, sizeof(float) * valsPerIteration);
-                            pSrc += valsPerIteration;
-                            pDst += 4;
-                        }
-                    }
+                    for (int row = 0; row < 4; ++row)
+                        for (int col = 0; col < 4; ++col)
+                            pDst[row * 4 + col] = pSrc[col * 4 + row];
+                    pSrc += 16;
+                    pDst += 16;
                 }
             }
-            else if (e.dstDefinition->isDouble())
+            else
             {
-                const double* pSrc = sharedParams->getDoublePointer(e.srcDefinition->physicalIndex);
-                double* pDst = mParams->getDoublePointer(e.dstDefinition->physicalIndex);
-
-                // Deal with matrix transposition here!!!
-                // transposition is specific to the dest param set, shared params don't do it
-                if (mParams->getTransposeMatrices() && (e.dstDefinition->constType == GCT_MATRIX_DOUBLE_4X4))
-                {
-                    // for each matrix that needs to be transposed and copied,
-                    for (size_t iMat = 0; iMat < e.dstDefinition->arraySize; ++iMat)
-                    {
-                        for (int row = 0; row < 4; ++row)
-                            for (int col = 0; col < 4; ++col)
-                                pDst[row * 4 + col] = pSrc[col * 4 + row];
-                        pSrc += 16;
-                        pDst += 16;
-                    }
-                }
-                else
-                {
-                    if (e.dstDefinition->elementSize == e.srcDefinition->elementSize)
-                    {
-                        // simple copy
-                        memcpy(pDst, pSrc, sizeof(double) * e.dstDefinition->elementSize * e.dstDefinition->arraySize);
-                    }
-                    else
-                    {
-                        // target params may be padded to 4 elements, shared params are packed
-                        assert(e.dstDefinition->elementSize % 4 == 0);
-                        size_t iterations = e.dstDefinition->elementSize / 4
-                            * e.dstDefinition->arraySize;
-                        assert(iterations > 0);
-                        size_t valsPerIteration = e.srcDefinition->elementSize;
-                        for (size_t l = 0; l < iterations; ++l)
-                        {
-                            memcpy(pDst, pSrc, sizeof(double) * valsPerIteration);
-                            pSrc += valsPerIteration;
-                            pDst += 4;
-                        }
-                    }
-                }
-            }
-            else if (e.dstDefinition->isInt())
-            {
+                OgreAssertDbg(!e.dstDefinition->isSampler() && !e.dstDefinition->isDouble() &&
+                                  !e.dstDefinition->isSpecialization(),
+                              "expected 4 byte type");
                 const int* pSrc = sharedParams->getIntPointer(e.srcDefinition->physicalIndex);
                 int* pDst = mParams->getIntPointer(e.dstDefinition->physicalIndex);
 
@@ -695,52 +718,19 @@ namespace Ogre
                 }
                 else
                 {
-                    // target params may be padded to 4 elements, shared params are packed
-                    assert(e.dstDefinition->elementSize % 4 == 0);
-                    size_t iterations = (e.dstDefinition->elementSize / 4)
-                        * e.dstDefinition->arraySize;
-                    assert(iterations > 0);
-                    size_t valsPerIteration = e.srcDefinition->elementSize;
-                    for (size_t l = 0; l < iterations; ++l)
+                    // element wise copy
+                    for (uint32 l = 0; l < e.dstDefinition->arraySize; ++l)
                     {
-                        memcpy(pDst, pSrc, sizeof(int) * valsPerIteration);
-                        pSrc += valsPerIteration;
-                        pDst += 4;
+                        memcpy(pDst, pSrc, sizeof(int) * e.dstDefinition->elementSize);
+                        pSrc += e.srcDefinition->elementSize;
+                        pDst += e.dstDefinition->elementSize;
                     }
                 }
-            }
-            else if (e.dstDefinition->isUnsignedInt() || e.dstDefinition->isBool()) 
-            {
-                const uint* pSrc = sharedParams->getUnsignedIntPointer(e.srcDefinition->physicalIndex);
-                uint* pDst = mParams->getUnsignedIntPointer(e.dstDefinition->physicalIndex);
-
-                if (e.dstDefinition->elementSize == e.srcDefinition->elementSize)
-                {
-                    // simple copy
-                    memcpy(pDst, pSrc, sizeof(uint) * e.dstDefinition->elementSize * e.dstDefinition->arraySize);
-                }
-                else
-                {
-                    // target params may be padded to 4 elements, shared params are packed
-                    assert(e.dstDefinition->elementSize % 4 == 0);
-                    size_t iterations = (e.dstDefinition->elementSize / 4)
-                        * e.dstDefinition->arraySize;
-                    assert(iterations > 0);
-                    size_t valsPerIteration = e.srcDefinition->elementSize;
-                    for (size_t l = 0; l < iterations; ++l)
-                    {
-                        memcpy(pDst, pSrc, sizeof(uint) * valsPerIteration);
-                        pSrc += valsPerIteration;
-                        pDst += 4;
-                    }
-                }
-            }
-            else {
-                //TODO add error
             }
         }
     }
 
+    const String& GpuSharedParametersUsage::getName() const { return mSharedParams->getName(); }
 
 
     //-----------------------------------------------------------------------------
@@ -751,8 +741,9 @@ namespace Ogre
         , mTransposeMatrices(false)
         , mIgnoreMissingParams(false)
         , mActivePassIterationIndex(std::numeric_limits<size_t>::max())
+        , mUseLinearColours(false)
     {
-        static_assert((sizeof(AutoConstantDictionary) / sizeof(AutoConstantDefinition) - 5) == ACT_MATERIAL_LOD_INDEX,
+        static_assert((sizeof(AutoConstantDictionary) / sizeof(AutoConstantDefinition) - 5) == ACT_FROXEL_RECORDS,
                       "AutoConstantDictionary out of sync");
     }
     GpuProgramParameters::~GpuProgramParameters() {}
@@ -780,6 +771,7 @@ namespace Ogre
         mTransposeMatrices = oth.mTransposeMatrices;
         mIgnoreMissingParams  = oth.mIgnoreMissingParams;
         mActivePassIterationIndex = oth.mActivePassIterationIndex;
+        mUseLinearColours = oth.mUseLinearColours;
 
         return *this;
     }
@@ -1005,6 +997,9 @@ namespace Ogre
     void GpuProgramParameters::_writeRawConstant(size_t physicalIndex,
                                                  const ColourValue& colour, size_t count)
     {
+        if(mUseLinearColours)
+            return _writeRawConstants(physicalIndex, colour.gammaToLinear().ptr(), std::min(count, (size_t)4));
+
         // write either the number requested (for packed types) or up to 4
         _writeRawConstants(physicalIndex, colour.ptr(), std::min(count, (size_t)4));
     }
@@ -1104,6 +1099,8 @@ namespace Ogre
         case ACT_PASS_NUMBER:
         case ACT_TEXTURE_MATRIX:
         case ACT_LOD_CAMERA_POSITION:
+        case ACT_FROXEL_TILE_PARAMS:
+        case ACT_FROXEL_DEPTH_PARAMS:
 
             return (uint16)GPV_GLOBAL;
 
@@ -1121,6 +1118,7 @@ namespace Ogre
         case ACT_INVERSE_TRANSPOSE_WORLDVIEW_MATRIX:
         case ACT_NORMAL_MATRIX:
         case ACT_WORLDVIEWPROJ_MATRIX:
+        case ACT_WORLDVIEWPROJ_MATRIX_ARRAY:
         case ACT_INVERSE_WORLDVIEWPROJ_MATRIX:
         case ACT_TRANSPOSE_WORLDVIEWPROJ_MATRIX:
         case ACT_INVERSE_TRANSPOSE_WORLDVIEWPROJ_MATRIX:
@@ -1538,6 +1536,11 @@ namespace Ogre
     //-----------------------------------------------------------------------------
     void GpuProgramParameters::_updateAutoParams(const AutoParamDataSource* source, uint16 mask)
     {
+        for (const auto& usage : mSharedParamSets)
+        {
+            usage.getSharedParams()->_updateAutoParams(source);
+        }
+
         // abort early if no autos
         if (!hasAutoConstants()) return;
         // abort early if variability doesn't match any param
@@ -1645,7 +1648,8 @@ namespace Ogre
                                       ac.elementCount);
                     break;
                 case ACT_SURFACE_SPECULAR_COLOUR:
-                    _writeRawConstant(ac.physicalIndex, source->getSurfaceSpecularColour(),
+                    // we also pass metal-roughness here, so avoid any gamma correction
+                    _writeRawConstants(ac.physicalIndex, source->getSurfaceSpecularColour().ptr(),
                                       ac.elementCount);
                     break;
                 case ACT_SURFACE_EMISSIVE_COLOUR:
@@ -1972,6 +1976,13 @@ namespace Ogre
                 case ACT_INVERSE_TRANSPOSE_WORLDVIEWPROJ_MATRIX:
                     _writeRawConstant(ac.physicalIndex, source->getInverseTransposeWorldViewProjMatrix(),ac.elementCount);
                     break;
+                case ACT_WORLDVIEWPROJ_MATRIX_ARRAY:
+                    for (size_t l = 0; l < ac.data; ++l)
+                    {
+                        _writeRawConstant(ac.physicalIndex + l*sizeof(Matrix4),
+                                          source->getWorldViewProjMatrix(l),ac.elementCount);
+                    }
+                    break;
                 case ACT_CAMERA_POSITION_OBJECT_SPACE:
                     _writeRawConstant(ac.physicalIndex, source->getCameraPositionObjectSpace(), ac.elementCount);
                     break;
@@ -2031,7 +2042,7 @@ namespace Ogre
                     break;
                 case ACT_SHADOW_SCENE_DEPTH_RANGE_ARRAY:
                     for (size_t l = 0; l < ac.data; ++l)
-                        _writeRawConstant(ac.physicalIndex + l*ac.elementCount, source->getShadowSceneDepthRange(l), ac.elementCount);
+                        _writeRawConstant(ac.physicalIndex + l*sizeof(Vector4f), source->getShadowSceneDepthRange(l), ac.elementCount);
                     break;
                 case ACT_SHADOW_COLOUR:
                     _writeRawConstant(ac.physicalIndex, source->getShadowColour(), ac.elementCount);
@@ -2073,9 +2084,8 @@ namespace Ogre
                                           source->getLightSpecularColour(l), ac.elementCount);
                     break;
                 case ACT_LIGHT_DIFFUSE_COLOUR_POWER_SCALED_ARRAY:
-                    for (size_t l = 0; l < ac.data; ++l)
-                        _writeRawConstant(ac.physicalIndex + l*sizeof(ColourValue),
-                                          source->getLightDiffuseColourWithPower(l), ac.elementCount);
+                    _writeRawConstants(ac.physicalIndex, source->getLightDiffuseColourPowerScaledArray(ac.data),
+                                       ac.data);
                     break;
 
                 case ACT_LIGHT_SPECULAR_COLOUR_POWER_SCALED_ARRAY:
@@ -2102,23 +2112,11 @@ namespace Ogre
                     break;
 
                 case ACT_LIGHT_POSITION_VIEW_SPACE_ARRAY:
-                    for (size_t l = 0; l < ac.data; ++l)
-                        _writeRawConstant(ac.physicalIndex + l*sizeof(Vector4f),
-                                          source->getViewMatrix() *
-                                              source->getLightAs4DVector(l),
-                                          ac.elementCount);
+                    _writeRawConstants(ac.physicalIndex, source->getLightPositionViewSpaceArray(ac.data), ac.data);
                     break;
 
                 case ACT_LIGHT_DIRECTION_VIEW_SPACE_ARRAY:
-                    m3 = source->getInverseTransposeViewMatrix().linear();
-                    for (size_t l = 0; l < ac.data; ++l)
-                    {
-                        vec3 = m3 * source->getLightDirection(l);
-                        vec3.normalise();
-                        // Set as 4D vector for compatibility
-                        _writeRawConstant(ac.physicalIndex + l*sizeof(Vector4f),
-                                          Vector4f(vec3.x, vec3.y, vec3.z, 0.0f), ac.elementCount);
-                    }
+                    _writeRawConstants(ac.physicalIndex, source->getLightDirectionViewSpaceArray(ac.data), ac.data);
                     break;
 
                 case ACT_LIGHT_POWER_SCALE_ARRAY:
@@ -2128,18 +2126,10 @@ namespace Ogre
                     break;
 
                 case ACT_LIGHT_ATTENUATION_ARRAY:
-                    for (size_t l = 0; l < ac.data; ++l)
-                    {
-                        _writeRawConstant(ac.physicalIndex + l*sizeof(Vector4f),
-                                          source->getLightAttenuation(l), ac.elementCount);
-                    }
+                    _writeRawConstants(ac.physicalIndex, source->getLightAttenuationArray(ac.data), ac.data);
                     break;
                 case ACT_SPOTLIGHT_PARAMS_ARRAY:
-                    for (size_t l = 0 ; l < ac.data; ++l)
-                    {
-                        _writeRawConstant(ac.physicalIndex + l*sizeof(Vector4f), source->getSpotlightParams(l),
-                                          ac.elementCount);
-                    }
+                    _writeRawConstants(ac.physicalIndex, source->getSpotlightParamsArray(ac.data), ac.data);
                     break;
                 case ACT_DERIVED_LIGHT_DIFFUSE_COLOUR:
                     _writeRawConstant(ac.physicalIndex,
@@ -2190,7 +2180,12 @@ namespace Ogre
                                           source->getSpotlightViewProjMatrix(l),ac.elementCount);
                     }
                     break;
-
+                case ACT_FROXEL_TILE_PARAMS:
+                    _writeRawConstant(ac.physicalIndex, source->getFroxelTileParams(), ac.elementCount);
+                    break;
+                case ACT_FROXEL_DEPTH_PARAMS:
+                    _writeRawConstant(ac.physicalIndex, source->getFroxelDepthParams(), ac.elementCount);
+                    break;
                 default:
                     break;
                 };
@@ -2214,13 +2209,15 @@ namespace Ogre
         return def->physicalIndex + offset * def->elementSize;
     }
 
-    void GpuProgramParameters::setNamedConstant(const String& name, Real val)
+    void GpuProgramParameters::setNamedConstant(const String& name, float val)
     {
         // look up, and throw an exception if we're not ignoring missing
         const GpuConstantDefinition* def =
             _findNamedConstantDefinition(name, !mIgnoreMissingParams);
-        if (def)
-            _writeRawConstant(withArrayOffset(def, name), val);
+        if (!def)
+            return;
+        OgreAssert(def->isFloat(), "Constant type mismatch");
+        _writeRawConstant(withArrayOffset(def, name), val);
     }
     //---------------------------------------------------------------------------
     void GpuProgramParameters::setNamedConstant(const String& name, int val)
@@ -2232,9 +2229,13 @@ namespace Ogre
             return;
 
         if(def->isSampler())
+        {
             _writeRegisters(withArrayOffset(def, name), &val, 1);
-        else
-            _writeRawConstant(withArrayOffset(def, name), val);
+            return;
+        }
+
+        OgreAssert(def->isInt(), "Constant type mismatch");
+        _writeRawConstant(withArrayOffset(def, name), val);
     }
     //---------------------------------------------------------------------------
     void GpuProgramParameters::setNamedConstant(const String& name, uint val)
@@ -2242,8 +2243,11 @@ namespace Ogre
         // look up, and throw an exception if we're not ignoring missing
         const GpuConstantDefinition* def =
             _findNamedConstantDefinition(name, !mIgnoreMissingParams);
-        if (def)
-            _writeRawConstant(withArrayOffset(def, name), val);
+        if (!def)
+            return;
+
+        OgreAssert(def->isUnsignedInt(), "Constant type mismatch");
+        _writeRawConstant(withArrayOffset(def, name), val);
     }
     //---------------------------------------------------------------------------
     void GpuProgramParameters::setNamedConstant(const String& name, const Vector4& vec)
@@ -2450,6 +2454,7 @@ namespace Ogre
         mRegisters = source.mRegisters;
         mAutoConstants = source.getAutoConstantList();
         mCombinedVariability = source.mCombinedVariability;
+        mUseLinearColours = source.mUseLinearColours;
         copySharedParamSetUsage(source.mSharedParamSets);
     }
     //---------------------------------------------------------------------

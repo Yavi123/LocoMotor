@@ -63,6 +63,7 @@ namespace Ogre {
         , mMaxPointSize(1)
         , mNonPOW2TexturesLimited(false)
         , mMaxSupportedAnisotropy(0)
+        , mNumVertexTextureUnits(0)
         , mGeometryProgramNumOutputVertices(0)
         , mNumVertexAttributes(1)
     {
@@ -110,6 +111,7 @@ namespace Ogre {
             pLog->logMessage("   - Wrap stencil values: " +
                              StringConverter::toString(hasCapability(RSC_STENCIL_WRAP), true));
         }
+        pLog->logMessage(" * Uniform buffers: " + StringConverter::toString(hasCapability(RSC_UNIFORM_BUFFERS), true));
         pLog->logMessage(" * Gpu programs: " + StringConverter::toString(hasCapability(RSC_VERTEX_PROGRAM), true));
         if (hasCapability(RSC_VERTEX_PROGRAM))
         {
@@ -134,12 +136,15 @@ namespace Ogre {
             pLog->logMessage("   - Domain program constant 4-vectors: " +
                              StringConverter::toString(mConstantFloatCount[GPT_DOMAIN_PROGRAM]));
         }
+        pLog->logMessage(" * Mesh programs: " + StringConverter::toString(hasCapability(RSC_MESH_PROGRAM), true));
         pLog->logMessage(" * Compute programs: " + StringConverter::toString(hasCapability(RSC_COMPUTE_PROGRAM), true));
         if (hasCapability(RSC_COMPUTE_PROGRAM))
         {
             pLog->logMessage("   - Number of constant 4-vectors: " +
                              StringConverter::toString(mConstantFloatCount[GPT_COMPUTE_PROGRAM]));
         }
+        pLog->logMessage(" * VP/RT index from any shader: " +
+            StringConverter::toString(hasCapability(RSC_VP_RT_INDEX_ANY_SHADER), true));
         pLog->logMessage(
             " * Supported Shader Profiles: " +
             StringConverter::toString(StringVector(mSupportedShaderProfiles.begin(), mSupportedShaderProfiles.end())));
@@ -148,6 +153,7 @@ namespace Ogre {
         pLog->logMessage(" * Number of vertex attributes: " + StringConverter::toString(mNumVertexAttributes));
         pLog->logMessage(" * Textures");
         pLog->logMessage("   - Number of texture units: " + StringConverter::toString(mNumTextureUnits));
+        pLog->logMessage("   - Number of vertex textures: " + StringConverter::toString(mNumVertexTextureUnits));
         pLog->logMessage("   - Floating point: " + StringConverter::toString(hasCapability(RSC_TEXTURE_FLOAT), true));
         pLog->logMessage(
             "   - Non-power-of-two: " + StringConverter::toString(hasCapability(RSC_NON_POWER_OF_2_TEXTURES), true) +
@@ -193,12 +199,8 @@ namespace Ogre {
                          StringConverter::toString(hasCapability(RSC_PRIMITIVE_RESTART), true));
         pLog->logMessage("   - INT_10_10_10_2_NORM element type: " +
                          StringConverter::toString(hasCapability(RSC_VERTEX_FORMAT_INT_10_10_10_2), true));
-        pLog->logMessage(" * Vertex texture fetch: " +
-                         StringConverter::toString(hasCapability(RSC_VERTEX_TEXTURE_FETCH), true));
-        if (hasCapability(RSC_VERTEX_TEXTURE_FETCH))
-        {
-            pLog->logMessage("   - Max vertex textures: " + StringConverter::toString(mNumVertexTextureUnits));
-        }
+        pLog->logMessage("   - 16x3 element types: " +
+                            StringConverter::toString(hasCapability(RSC_VERTEX_FORMAT_16X3), true));
         pLog->logMessage(" * Read/Write Buffers: " +
                          StringConverter::toString(hasCapability(RSC_READ_WRITE_BUFFERS), true));
         pLog->logMessage(

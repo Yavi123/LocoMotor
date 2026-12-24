@@ -29,19 +29,16 @@ THE SOFTWARE.
 #include "OgreMeshSerializerImpl.h"
 
 namespace Ogre {
-
+    bool MeshSerializer::mSupportLegacyFormats = false;
     class _OgrePrivate MeshVersionData : public SerializerAlloc
     {
     public:
         MeshVersion version;
         String versionString;
-        MeshSerializerImpl* impl;
+        std::unique_ptr<MeshSerializerImpl> impl;
 
         MeshVersionData(MeshVersion _ver, const String& _string, MeshSerializerImpl* _impl)
         : version(_ver), versionString(_string), impl(_impl) {}
-
-        ~MeshVersionData() { OGRE_DELETE impl; }
-
     };
 
     const unsigned short HEADER_CHUNK_ID = 0x1000;
@@ -63,6 +60,9 @@ namespace Ogre {
         mVersionData.push_back(OGRE_NEW MeshVersionData(
             MESH_VERSION_1_8, "[MeshSerializer_v1.8]", 
             OGRE_NEW MeshSerializerImpl_v1_8()));
+
+        if(!mSupportLegacyFormats)
+            return;
 
         mVersionData.push_back(OGRE_NEW MeshVersionData(
             MESH_VERSION_1_7, "[MeshSerializer_v1.41]", 
@@ -116,14 +116,14 @@ namespace Ogre {
         
         MeshSerializerImpl* impl = 0;
         if (version == MESH_VERSION_LATEST)
-            impl = mVersionData[0]->impl;
+            impl = mVersionData[0]->impl.get();
         else 
         {
             for (auto & i : mVersionData)
             {
                 if (version == i->version)
                 {
-                    impl = i->impl;
+                    impl = i->impl.get();
                     break;
                 }
             }
@@ -163,7 +163,7 @@ namespace Ogre {
         {
             if (i->versionString == ver)
             {
-                impl = i->impl;
+                impl = i->impl.get();
                 break;
             }
         }           

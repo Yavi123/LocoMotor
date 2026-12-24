@@ -8,11 +8,10 @@
 #-------------------------------------------------------------------
 
 add_executable(OgreAssimpConverter main.cpp)
-target_link_libraries(OgreAssimpConverter OgreMain Codec_Assimp)
+target_link_libraries(OgreAssimpConverter OgreMain OgreRTShaderSystem)
+target_include_directories(OgreAssimpConverter PRIVATE $<TARGET_PROPERTY:${OGRE_ASSIMP_TARGET},INTERFACE_INCLUDE_DIRECTORIES>)
+target_compile_features(OgreAssimpConverter PRIVATE cxx_std_17)
 if (OGRE_PROJECT_FOLDERS)
 	set_property(TARGET OgreAssimpConverter PROPERTY FOLDER Tools)
 endif ()
 ogre_config_tool(OgreAssimpConverter)
-
-set_property(TARGET OgreAssimpConverter PROPERTY
-	INSTALL_RPATH "$ORIGIN/../${OGRE_PLUGINS_PATH}")

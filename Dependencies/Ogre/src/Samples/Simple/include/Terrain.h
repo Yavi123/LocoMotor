@@ -29,8 +29,6 @@ Also see acknowledgements in Readme.html
 #include "OgreTerrainQuadTreeNode.h"
 #include "SdkSample.h"
 
-#define TERRAIN_FILE_PREFIX String("testTerrain")
-#define TERRAIN_FILE_SUFFIX String("dat")
 #define TERRAIN_WORLD_SIZE 12000.0f
 #define TERRAIN_SIZE 513
 
@@ -172,8 +170,8 @@ public:
                 Sphere sphere(rayResult.position, brushSizeWorldSpace);
                 mTerrainGroup->sphereIntersects(sphere, &terrainList);
 
-                for (TerrainGroup::TerrainList::iterator ti = terrainList.begin(); ti != terrainList.end(); ++ti)
-                    doTerrainModify(*ti, rayResult.position, evt.timeSinceLastFrame);
+                for (const auto& t : terrainList)
+                    doTerrainModify(t, rayResult.position, evt.timeSinceLastFrame);
             }
             else
             {
@@ -223,30 +221,23 @@ public:
             mInfoLabel->show();
             if (mTerrainsImported)
             {
-                mInfoLabel->setCaption("Building terrain, please wait...");
+                mInfoLabel->setCaption("Building terrain...");
             }
             else
             {
-                mInfoLabel->setCaption("Updating textures, patience...");
+                mInfoLabel->setCaption("Updating textures...");
             }
         }
         else
         {
             mTrayMgr->removeWidgetFromTray(mInfoLabel);
             mInfoLabel->hide();
-            if (mTerrainsImported)
-            {
-                // FIXME does not end up in the correct resource group
-                // saveTerrains(true);
-                mTerrainsImported = false;
-            }
+            mTerrainsImported = false;
         }
         //! [loading_label]
 
         return SdkSample::frameRenderingQueued(evt); // don't forget the parent updates!
     }
-
-    void saveTerrains(bool onlyIfModified) { mTerrainGroup->saveAllTerrains(onlyIfModified); }
 
     bool keyReleased(const KeyboardEvent& evt) override
     {
@@ -261,12 +252,14 @@ public:
 
         switch (e.keysym.sym)
         {
+        //! [terrain_save_trigger]
         case 's':
             // CTRL-S to save
             if (e.keysym.mod & KMOD_CTRL)
             {
-                saveTerrains(true);
+                mTerrainGroup->saveAllTerrains(true);
             }
+        //! [terrain_save_trigger]
             else
                 return SdkSample::keyPressed(e);
             break;
@@ -381,9 +374,7 @@ protected:
     SelectMenu* mShadowsMenu;
     CheckBox* mFlyBox;
     CheckBox* mParallaxOcclusionBox;
-    //! [infolabel]
     OgreBites::Label* mInfoLabel = nullptr;
-    //! [infolabel]
     bool mTerrainsImported;
     ShadowCameraSetupPtr mPSSMSetup;
 
@@ -410,7 +401,7 @@ protected:
         String filename = mTerrainGroup->generateFilename(x, y);
         if (ResourceGroupManager::getSingleton().resourceExists(mTerrainGroup->getResourceGroup(), filename))
         {
-            mTerrainGroup->defineTerrain(x, y);
+            mTerrainGroup->defineTerrain(x, y, filename);
         }
         else
         {
@@ -469,7 +460,7 @@ protected:
           {
           terrain->setGlobalColourMapEnabled(true);
           Image colourMap;
-          colourMap.load("testcolourmap.jpg", ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
+          colourMap.load("testcolourmap.jpg", RGN_DEFAULT);
           terrain->getGlobalColourMap()->loadImage(colourMap);
           }
         */
@@ -516,7 +507,7 @@ protected:
         //! [import_settings]
 
         //! [tex_from_src]
-        Image combined;
+        Ogre::Image combined;
         combined.loadTwoImagesAsRGBA("Ground23_col.jpg", "Ground23_spec.png", "General");
         TextureManager::getSingleton().loadImage("Ground23_diffspec", "General", combined);
         //! [tex_from_src]
@@ -550,6 +541,7 @@ protected:
     {
         auto matProfile = static_cast<TerrainMaterialGeneratorA::SM2Profile*>(
             mTerrainGlobals->getDefaultMaterialGenerator()->getActiveProfile());
+        matProfile->setReceiveDynamicShadowsEnabled(false); // force regen if colour/ depth shadows change
         matProfile->setReceiveDynamicShadowsEnabled(enabled);
         matProfile->setReceiveDynamicShadowsLowLod(SHADOWS_IN_LOW_LOD_MATERIAL);
 
@@ -571,14 +563,15 @@ protected:
             if (!mPSSMSetup)
             {
                 // shadow camera setup
-                PSSMShadowCameraSetup* pssmSetup = new PSSMShadowCameraSetup();
-                pssmSetup->setSplitPadding(mCamera->getNearClipDistance() * 2);
-                pssmSetup->calculateSplitPoints(3, mCamera->getNearClipDistance(), mSceneMgr->getShadowFarDistance());
-                pssmSetup->setOptimalAdjustFactor(0, 2);
-                pssmSetup->setOptimalAdjustFactor(1, 1);
-                pssmSetup->setOptimalAdjustFactor(2, 0.5);
+                auto pssmSetup = PSSMShadowCameraSetup::create();
+                auto* pssm = static_cast<PSSMShadowCameraSetup*>(pssmSetup.get());
+                pssm->setSplitPadding(mCamera->getNearClipDistance() * 2);
+                pssm->calculateSplitPoints(3, mCamera->getNearClipDistance(), mSceneMgr->getShadowFarDistance());
+                pssm->setOptimalAdjustFactor(0, 2);
+                pssm->setOptimalAdjustFactor(1, 1);
+                pssm->setOptimalAdjustFactor(2, 0.5);
 
-                mPSSMSetup.reset(pssmSetup);
+                mPSSMSetup = pssmSetup;
             }
             mSceneMgr->setShadowCameraSetup(mPSSMSetup);
 
@@ -595,9 +588,6 @@ protected:
                 subRenderState->setParameter("split_points",
                                              static_cast<PSSMShadowCameraSetup*>(mPSSMSetup.get())->getSplitPoints());
                 schemRenderState->addTemplateSubRenderState(subRenderState);
-
-                mSceneMgr->setShadowTextureCasterMaterial(
-                    MaterialManager::getSingleton().getByName("PSSM/shadow_caster"));
             }
             else
             {
@@ -607,7 +597,6 @@ protected:
                 mSceneMgr->setShadowTextureConfig(2, 1024, 1024, PF_X8B8G8R8);
                 mSceneMgr->setShadowTextureSelfShadow(false);
                 mSceneMgr->setShadowCasterRenderBackFaces(false);
-                mSceneMgr->setShadowTextureCasterMaterial(MaterialPtr());
             }
 
             matProfile->setReceiveDynamicShadowsPSSM(static_cast<PSSMShadowCameraSetup*>(mPSSMSetup.get()));
@@ -726,9 +715,16 @@ protected:
 
         //! [terrain_create]
         mTerrainGroup = new Ogre::TerrainGroup(mSceneMgr, Ogre::Terrain::ALIGN_X_Z, TERRAIN_SIZE, TERRAIN_WORLD_SIZE);
-        mTerrainGroup->setFilenameConvention(TERRAIN_FILE_PREFIX, TERRAIN_FILE_SUFFIX);
         mTerrainGroup->setOrigin(mTerrainPos);
         //! [terrain_create]
+
+#if OGRE_PLATFORM != OGRE_PLATFORM_APPLE_IOS
+        //! [terrain_save_config]
+        ResourceGroupManager::getSingleton().addResourceLocation(".", "FileSystem", mTerrainGroup->getResourceGroup(),
+                                                                 false, true);
+        mTerrainGroup->setFilenameConvention("TerrainSample", "bin");
+        //! [terrain_save_config]
+#endif
 
         configureTerrainDefaults(l);
 #ifdef PAGING

@@ -104,7 +104,6 @@ protected:
         matNames.push_back("RTSS/ParallaxOcclusionMapping");
         matNames.push_back("RTSS/NormalMapping_MultiPass");
 #endif
-        matNames.push_back("Examples/BumpMapping/MultiLight");
         matNames.push_back("Examples/ShowUV");
         matNames.push_back("Examples/ShowNormals");
         matNames.push_back("Examples/ShowTangents");
@@ -117,10 +116,9 @@ protected:
 
         matNames.clear();
 #ifdef INCLUDE_RTSHADER_SYSTEM
-        matNames.push_back("RTSS/Athene/NormalMapping_SinglePass");
-        matNames.push_back("RTSS/Athene/NormalMapping_MultiPass");
-#endif
         matNames.push_back("Examples/Athene/NormalMapped");
+        matNames.push_back("Examples/Athene/NormalMapped_MultiPass");
+#endif
         matNames.push_back("Examples/ShowUV");
         matNames.push_back("Examples/ShowNormals");
         matNames.push_back("Examples/ShowTangents");
@@ -131,8 +129,8 @@ protected:
         for (const auto& p : mPossibilities)
         {
             // load each mesh with non-default hardware buffer usage options
-            MeshPtr mesh = MeshManager::getSingleton().load(p.first, ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME,
-                HardwareBuffer::HBU_DYNAMIC_WRITE_ONLY);
+            MeshPtr mesh = MeshManager::getSingleton().load(p.first, RGN_DEFAULT,
+                HBU_CPU_TO_GPU);
 
             // build tangent vectors for our mesh
             mesh->buildTangentVectors();

@@ -61,7 +61,8 @@ namespace Ogre
         };
 
         bool mLowestLatencyVSync;
-        bool mHwGamma;
+        bool mHdrDisplay;
+        float mContentScalingFactor = 1.0f;
 
         bool mVisible;
         bool mHidden;
@@ -93,6 +94,8 @@ namespace Ogre
         void destroySwapchain( void );
 
         void createSurface(size_t windowHandle);
+
+        void createSurface(size_t wlSurface, size_t wlDisplay);
 
         std::unique_ptr<VulkanRenderPassDescriptor> mRenderPassDescriptor;
 
@@ -130,6 +133,8 @@ namespace Ogre
         void resize(unsigned int widthPt, unsigned int heightPt) override;
 
         void windowMovedOrResized() override;
+
+        float getViewPointToPixelScale() override { return mContentScalingFactor; }
 
         void _setDevice( VulkanDevice *device );
 

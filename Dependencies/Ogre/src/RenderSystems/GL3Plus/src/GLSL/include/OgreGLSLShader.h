@@ -34,7 +34,8 @@
 #include "OgreRenderOperation.h"
 
 namespace Ogre {
-
+    struct BufferInfo { int binding; uint bufferType; };
+    typedef std::map<String, BufferInfo> BufferInfoMap;
     class GLUniformCache;
     class GLSLShader : public GLSLShaderCommon
     {
@@ -44,6 +45,10 @@ namespace Ogre {
                    const String& group, bool isManual, ManualResourceLoader* loader);
 		~GLSLShader();
 
+        /// The GLSL version this stage resolved to: its `#version`, or the
+        /// native version when it used the native version directive.
+        int getShaderVersion() const { return mShaderVersion; }
+
         void attachToProgramObject(const GLuint programObject) override;
         void detachFromProgramObject(const GLuint programObject) override;
 
@@ -52,7 +57,9 @@ namespace Ogre {
         void setSamplerBinding(bool enable) { mHasSamplerBinding = enable; }
         bool getSamplerBinding() const { return mHasSamplerBinding; }
 
-        const HardwareBufferPtr& getDefaultBuffer() const { return mDefaultBuffer; }
+        const BufferInfoMap& getBufferInfoMap() const { return mBufferInfoMap; }
+
+        void _setBufferInfoMap(const BufferInfoMap& bufferInfoMap) { mBufferInfoMap = bufferInfoMap; }
 
         /// Overridden from GpuProgram
         const String& getLanguage(void) const override;
@@ -68,9 +75,9 @@ namespace Ogre {
 
         /// @param block uniform block to consider. -1 for non-UBO uniforms
         void extractUniforms(int block = -1) const;
-        void extractBufferBlocks(GLenum type) const;
+        void extractBufferBlocks(GLenum type);
 
-        mutable HardwareBufferPtr mDefaultBuffer;
+        BufferInfoMap mBufferInfoMap;
         bool mHasSamplerBinding;
     };
 

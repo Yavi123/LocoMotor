@@ -39,7 +39,6 @@ bool Graphics::OverlayManager::Init() {
 }
 
 Graphics::OverlayManager* Graphics::OverlayManager::GetInstance() {
-	assert(_instance != nullptr);
 	return _instance;
 }
 

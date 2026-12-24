@@ -79,6 +79,16 @@ namespace Ogre {
         if(!mCompileError)
             analizeMicrocode();
     }
+
+    inline char* copyString(const char* src)
+    {
+        auto len = strlen(src);
+        char* dst = new char[len+1];
+        memcpy(dst, src, len);
+        dst[len] = '\0';
+        return dst;
+    }
+
     //-----------------------------------------------------------------------
     void D3D11HLSLProgram::getMicrocodeFromCache(uint32 id)
     {
@@ -116,16 +126,11 @@ namespace Ogre {
 #define READ_NAME(member) {                                 \
     uint16 length = 0;                                      \
     cacheMicrocode->read(&length, sizeof(uint16));          \
-    curItem.member = "";                                    \
-    if(length > 0)                                          \
-    {                                                       \
-        String * inString = new String();                   \
-        inString->resize(length);                           \
-        cacheMicrocode->read(&(*inString)[0], length);      \
-        mSerStrings.push_back(inString);                    \
-        curItem.member = &(*inString)[0];                   \
-    }                                                       \
-        }
+    char* str = new char[length + 1];                       \
+    cacheMicrocode->read(str, length);                      \
+    str[length] = '\0';                                     \
+    curItem.member = str;                                   \
+    }
 
 #define READ_NAME2(member) {                                 \
     uint16 length = 0;                                      \
@@ -308,7 +313,7 @@ namespace Ogre {
             mEntryPoint.c_str(),  // [in] Name of the shader-entrypoint function where shader execution begins. 
             target,               // [in] A string that specifies the shader model; can be any profile in shader model 4 or higher. 
             compileFlags,         // [in] Effect compile flags - no D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY at the first try...
-            NULL,                 // [in] Effect compile flags
+            0,                    // [in] Effect compile flags
             pMicroCode.GetAddressOf(),// [out] A pointer to an ID3DBlob Interface which contains the compiled shader, as well as any embedded debug and symbol-table information. 
             errors.GetAddressOf() // [out] A pointer to an ID3DBlob Interface which contains a listing of errors and warnings that occurred during compilation. These errors and warnings are identical to the the debug output from a debugger.
             );
@@ -379,9 +384,7 @@ namespace Ogre {
             {
                 D3D11_SIGNATURE_PARAMETER_DESC & curParam = mD3d11ShaderInputParameters[i];
                 shaderReflection->GetInputParameterDesc( i, &curParam);
-                String * name = new String(curParam.SemanticName);
-                mSerStrings.push_back(name);
-                curParam.SemanticName = &(*name)[0]; 
+                curParam.SemanticName = copyString(curParam.SemanticName);
             }
 
             // get the output parameters
@@ -390,9 +393,7 @@ namespace Ogre {
             {
                 D3D11_SIGNATURE_PARAMETER_DESC & curParam = mD3d11ShaderOutputParameters[i];
                 shaderReflection->GetOutputParameterDesc( i, &curParam);
-                String * name = new String(curParam.SemanticName);
-                mSerStrings.push_back(name);
-                curParam.SemanticName = &(*name)[0]; 
+                curParam.SemanticName = copyString(curParam.SemanticName);
             }
             /*
             if (shaderDesc.ConstantBuffers > 1)
@@ -421,9 +422,7 @@ namespace Ogre {
 							"D3D11HLSLProgram::compileMicrocode");
                     }
 
-                    String * name = new String(constantBufferDesc.Name);
-                    mSerStrings.push_back(name);
-                    constantBufferDesc.Name = &(*name)[0]; 
+                    constantBufferDesc.Name = copyString(constantBufferDesc.Name);
                     mD3d11ShaderBufferDescs.push_back(constantBufferDesc);
 
                     mConstantBufferSize += constantBufferDesc.Size;
@@ -443,10 +442,7 @@ namespace Ogre {
 							OGRE_EXCEPT_EX(Exception::ERR_RENDERINGAPI_ERROR, hr, message,
 								"D3D11HLSLProgram::compileMicrocode");
                         }
-
-                        String * name = new String(curVar.Name);
-                        mSerStrings.push_back(name);
-                        curVar.Name = &(*name)[0]; 
+                        curVar.Name = copyString(curVar.Name);
                     }
 
                     switch (constantBufferDesc.Type)
@@ -458,9 +454,7 @@ namespace Ogre {
                                 D3D11_SHADER_VARIABLE_DESC varDesc;
                                 ID3D11ShaderReflectionVariable* var = shaderReflectionConstantBuffer->GetVariableByIndex(k);
                                 var->GetDesc(&varDesc);
-                                String * name = new String(varDesc.Name);
-                                mSerStrings.push_back(name);
-                                varDesc.Name = &(*name)[0]; 
+                                varDesc.Name = copyString(varDesc.Name);
                                 mVarDescPointer.push_back(varDesc);
                                 mInterfaceSlots.push_back(var->GetInterfaceSlot(0));
                             }
@@ -474,9 +468,7 @@ namespace Ogre {
                                 D3D11_SHADER_VARIABLE_DESC varDesc;
                                 ID3D11ShaderReflectionVariable* varRef = shaderReflectionConstantBuffer->GetVariableByIndex(k);
                                 varRef->GetDesc(&varDesc);
-                                String * name = new String(varDesc.Name);
-                                mSerStrings.push_back(name);
-                                varDesc.Name = &(*name)[0]; 
+                                varDesc.Name = copyString(varDesc.Name);
                                 mVarDescBuffer.push_back(varDesc);
 
                                 // Only parse if variable is used
@@ -486,14 +478,8 @@ namespace Ogre {
                                     ID3D11ShaderReflectionType* varType = varRef->GetType();
                                     varType->GetDesc(&varTypeDesc);
                                     if(varTypeDesc.Name)
-                                    {
-                                        String * name = new String(varTypeDesc.Name);
-                                        mSerStrings.push_back(name);
-                                        varTypeDesc.Name = &(*name)[0]; 
-                                    }
-
+                                        varTypeDesc.Name = copyString(varTypeDesc.Name);
                                     mD3d11ShaderTypeDescs.push_back(varTypeDesc);
-
 
                                     if (varTypeDesc.Class == D3D_SVC_STRUCT)
                                     {
@@ -505,9 +491,7 @@ namespace Ogre {
                                             memberType->GetDesc(&memberTypeDesc);
 
                                             {
-                                                String * name = new String(memberTypeDesc.Name);
-                                                mSerStrings.push_back(name);
-                                                memberTypeDesc.Name = &(*name)[0]; 
+                                                memberTypeDesc.Name = copyString(memberTypeDesc.Name);
                                                 mMemberTypeDesc.push_back(memberTypeDesc);
                                             }
                                             {
@@ -821,6 +805,8 @@ namespace Ogre {
     {
         getConstantDefinitions();
 
+        bool hasDefaultBuffer = false;
+
         for(UINT b = 0; b < mConstantBufferNr; b++)
         {           
             switch (mD3d11ShaderBufferDescs[b].Type)
@@ -831,19 +817,12 @@ namespace Ogre {
                     String cb_name = mD3d11ShaderBufferDescs[b].Name;
                     if(cb_name == "$Globals" || cb_name == "$Params" || cb_name == "OgreUniforms")
                     {
-                        if(mDefaultBuffer)
+                        if(hasDefaultBuffer)
                             LogManager::getSingleton().logError(mName+" - default cbuffer already exists. Ignoring "+cb_name);
-                        else
-                        {
-                            mDefaultBuffer = HardwareBufferManager::getSingleton().createUniformBuffer(mD3d11ShaderBufferDescs[b].Size);
-                        }
+                        hasDefaultBuffer = true;
                     }
                     else
                     {
-                        auto blockSharedParams = GpuProgramManager::getSingleton().getSharedParameters(cb_name);
-
-                        auto cbuffer = HardwareBufferManager::getSingleton().createUniformBuffer(mD3d11ShaderBufferDescs[b].Size);
-                        blockSharedParams->_setHardwareBuffer(cbuffer);
                         mBufferInfoMap[cb_name] = b;
                     }
                 }
@@ -871,16 +850,39 @@ namespace Ogre {
         case GPT_COMPUTE_PROGRAM:
             CreateComputeShader();
             break;
+        case GPT_MESH_PROGRAM:
+        case GPT_TASK_PROGRAM:
+            OgreAssertDbg(false, "should never get here");
+            break;
         }
     }
+
+    inline void clearParams(D3D11HLSLProgram::D3d11ShaderParameters& params)
+    {
+        for (const D3D11_SIGNATURE_PARAMETER_DESC& p : params)
+            delete[] p.SemanticName;
+        params.clear();
+    }
+
+    template <typename descs_t>
+    void clearDesc (descs_t& descs)
+    {
+        for (const auto& p : descs)
+            delete[] p.Name;
+        descs.clear();
+    }
+
     //-----------------------------------------------------------------------
     void D3D11HLSLProgram::unprepareImpl(void)
     {
-        for(unsigned int i = 0 ; i < mSerStrings.size() ; i++)
-        {
-            delete mSerStrings[i];
-        }
-        mSerStrings.clear();
+        clearParams(mD3d11ShaderInputParameters);
+        clearParams(mD3d11ShaderOutputParameters);
+        clearDesc(mD3d11ShaderVariables);
+        clearDesc(mD3d11ShaderBufferDescs);
+        clearDesc(mVarDescBuffer);
+        clearDesc(mVarDescPointer);
+        clearDesc(mD3d11ShaderTypeDescs);
+        clearDesc(mMemberTypeDesc);
     }
     void D3D11HLSLProgram::unloadHighLevelImpl(void)
     {
@@ -893,15 +895,8 @@ namespace Ogre {
         mDomainShader.Reset();
         mHullShader.Reset();
         mComputeShader.Reset();
-        mDefaultBuffer.reset();
 
         unprepareImpl();
-        mD3d11ShaderInputParameters.clear();
-        mD3d11ShaderOutputParameters.clear();
-        mD3d11ShaderBufferDescs.clear();
-        mD3d11ShaderVariables.clear();
-        mVarDescBuffer.clear();
-        mD3d11ShaderTypeDescs.clear();
     }
 
     //-----------------------------------------------------------------------
@@ -1062,7 +1057,8 @@ namespace Ogre {
                 break;
             } // columns
             break;
-        case D3D10_SVT_FLOAT:
+        case D3D_SVT_MIN16FLOAT:
+        case D3D_SVT_FLOAT:
             switch(d3dDesc.Rows)
             {
             case 1:
@@ -1507,39 +1503,6 @@ namespace Ogre {
         }
 
         return it->second;
-    }
-    //-----------------------------------------------------------------------------
-    std::vector<ID3D11Buffer*> D3D11HLSLProgram::getConstantBuffers(const GpuProgramParametersPtr& params)
-    {
-        std::vector<ID3D11Buffer*> buffers;
-        if(mDefaultBuffer)
-        {
-            OgreAssert(mDefaultBuffer->getSizeInBytes() == params->getConstantList().size(), "unexpected buffer size");
-            mDefaultBuffer->writeData(0, mDefaultBuffer->getSizeInBytes(), params->getConstantList().data(), true);
-
-            buffers.push_back(static_cast<D3D11HardwareBuffer*>(mDefaultBuffer.get())->getD3DBuffer());
-        }
-        else
-        {
-            buffers.push_back(NULL);
-        }
-
-        for (const auto& usage : params->getSharedParameters())
-        {
-            if(const auto& buf = usage.getSharedParams()->_getHardwareBuffer())
-            {
-                // hardware baked cbuffer
-                auto it = mBufferInfoMap.find(usage.getName());
-                if(it == mBufferInfoMap.end())
-                    continue; // TODO: error?
-
-                size_t slot = it->second;
-                buffers.resize(std::max(slot + 1, buffers.size()));
-                buffers[slot] = static_cast<D3D11HardwareBuffer*>(buf.get())->getD3DBuffer();
-            }
-        }
-
-        return buffers;
     }
     //-----------------------------------------------------------------------------
     ID3D11VertexShader* D3D11HLSLProgram::getVertexShader(void) const 

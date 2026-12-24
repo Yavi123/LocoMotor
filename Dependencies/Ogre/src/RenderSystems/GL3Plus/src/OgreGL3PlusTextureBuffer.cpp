@@ -31,16 +31,12 @@
 
 #include "OgreTextureManager.h"
 
-#include "OgreGL3PlusHardwareBufferManager.h"
-#include "OgreGL3PlusHardwarePixelBuffer.h"
 #include "OgreGL3PlusTextureBuffer.h"
+#include "OgreGL3PlusHardwareBuffer.h"
 #include "OgreGL3PlusPixelFormat.h"
-#include "OgreGL3PlusFBORenderTexture.h"
+#include "OgreGLRenderTexture.h"
 #include "OgreGL3PlusStateCacheManager.h"
 
-#include "OgreGLSLMonolithicProgram.h"
-#include "OgreGLSLProgramManager.h"
-#include "OgreGLSLSeparableProgram.h"
 
 #include "OgreGL3PlusTexture.h"
 
@@ -71,27 +67,32 @@ namespace Ogre {
         //            << "(internal 0x" << std::hex << value << ")";
         //        LogManager::getSingleton().logMessage(LML_NORMAL, str.str());
 
-        // Set up a pixel box
-        mBuffer = PixelBox(mWidth, mHeight, mDepth, mFormat);
-
         if (mWidth==0 || mHeight==0 || mDepth==0)
             // We are invalid, do not allocate a buffer
             return;
 
         // Is this a render target?
-        if (mUsage & TU_RENDERTARGET)
+        if (parent->getUsage() & TU_RENDERTARGET)
         {
-            // Create render target for each slice
-            mSliceTRT.reserve(mDepth);
-            for(uint32 zoffset=0; zoffset<mDepth; ++zoffset)
+            if (parent->getUsage() & TU_TARGET_ALL_LAYERS)
             {
-                String name;
-                name = "rtt/" + StringConverter::toString((size_t)this) + "/" + parent->getName();
+                mTarget = GL_TEXTURE_2D; // will bind the whole texture to FBO
+                depth = 1;
+                if(face > 0) // only one rendertarget for all layers
+                    return;
+            }
+
+            // Create render target for each slice
+            mSliceTRT.reserve(depth);
+            for(uint32 zoffset=0; zoffset<depth; ++zoffset)
+            {
+                String name = getNameForRenderTexture(parent->getName(), zoffset + face);
                 GLSurfaceDesc surface;
                 surface.buffer = this;
                 surface.zoffset = zoffset;
+                surface.numSamples = parent->getTextureType() == TEX_TYPE_2D_MULTISAMPLE ? 0 : parent->getFSAA();
                 RenderTexture* trt = GL3PlusRTTManager::getSingleton().createRenderTexture(
-                    name, surface, parent->isHardwareGammaEnabled(), parent->getFSAA());
+                    name, surface, parent->isHardwareGammaEnabled());
                 mSliceTRT.push_back(trt);
                 Root::getSingleton().getRenderSystem()->attachRenderTarget(*mSliceTRT[zoffset]);
             }
@@ -465,16 +466,19 @@ namespace Ogre {
         {
         case GL_TEXTURE_1D:
         case GL_TEXTURE_2D:
+        case GL_TEXTURE_2D_MULTISAMPLE:
         case GL_TEXTURE_RECTANGLE:
             OGRE_CHECK_GL_ERROR(glFramebufferTexture(which, attachment,
                                                      mTextureID, mLevel));
             break;
         case GL_TEXTURE_CUBE_MAP:
-            OGRE_CHECK_GL_ERROR(glFramebufferTexture2D(which, GL_COLOR_ATTACHMENT0,
+            OGRE_CHECK_GL_ERROR(glFramebufferTexture2D(which, attachment,
                                                        mFaceTarget, mTextureID, mLevel));
             break;
-        case GL_TEXTURE_3D:
         case GL_TEXTURE_2D_ARRAY:
+            OGRE_CHECK_GL_ERROR(glFramebufferTextureLayer(which, attachment, mTextureID, mLevel, zoffset));
+            break;
+        case GL_TEXTURE_3D:
             OGRE_CHECK_GL_ERROR(glFramebufferTexture3D(which, attachment,
                                                        mFaceTarget, mTextureID, mLevel, zoffset));
             break;
@@ -513,28 +517,10 @@ namespace Ogre {
         // Delete temp texture
         TextureManager::getSingleton().remove(tex);
     }
-    void GL3PlusTextureBuffer::_blitFromMemory(const PixelBox &src, const Box& dst)
+    bool GL3PlusTextureBuffer::needsConversion(PixelFormat format)
     {
-        PixelBox converted;
-
-        if (GL3PlusPixelUtil::getGLInternalFormat(src.format) == 0)
-        {
-            // Extents match, but format is not accepted as valid
-            // source format for GL. Do conversion in temporary buffer.
-            allocateBuffer();
-            converted = mBuffer.getSubVolume(src);
-            PixelUtil::bulkPixelConversion(src, converted);
-        }
-        else
-        {
-            // No conversion needed.
-            converted = src;
-        }
-
-        upload(converted, dst);
-        freeBuffer();
+        return GL3PlusPixelUtil::getGLInternalFormat(format) == 0;
     }
-
     void GL3PlusTextureBuffer::blitToMemory(const Box &srcBox, const PixelBox &dst)
     {
         if (!mBuffer.contains(srcBox))
@@ -547,7 +533,7 @@ namespace Ogre {
         if (srcBox.getOrigin() == Vector3i(0, 0 ,0) &&
             srcBox.getSize() == getSize() &&
             dst.getSize() == getSize() &&
-            GL3PlusPixelUtil::getGLInternalFormat(dst.format) != 0)
+            !needsConversion(dst.format))
         {
             // The direct case: the user wants the entire texture in a format supported by GL
             // so we don't need an intermediate buffer

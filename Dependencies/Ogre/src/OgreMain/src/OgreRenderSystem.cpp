@@ -25,6 +25,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 -----------------------------------------------------------------------------
 */
+#include "OgrePrerequisites.h"
 #include "OgreStableHeaders.h"
 // RenderSystem implementation
 // Note that most of this class is abstract since
@@ -32,8 +33,6 @@ THE SOFTWARE.
 //  being aware of the 3D API. However there are a few
 //  simple functions which can have a base implementation
 
-#include "OgreRenderTarget.h"
-#include "OgreDepthBuffer.h"
 #include "OgreHardwareOcclusionQuery.h"
 #include "OgreComponents.h"
 
@@ -74,8 +73,6 @@ namespace Ogre {
         , mNativeShadingLanguageVersion(0)
         , mTexProjRelative(false)
         , mTexProjRelativeOrigin(Vector3::ZERO)
-        , mGlobalInstanceVertexDeclaration(NULL)
-        , mGlobalNumberOfInstances(1)
     {
         mEventNames.push_back("RenderSystemCapabilitiesCreated");
     }
@@ -138,6 +135,18 @@ namespace Ogre {
         mFixedFunctionParams->setAutoConstant(light_offset + 5, GpuProgramParameters::ACT_SPOTLIGHT_PARAMS, index);
     }
 
+    const HardwareBufferPtr& RenderSystem::updateDefaultUniformBuffer(GpuProgramType gptype, const ConstantList& params)
+    {
+        auto& ubo = mUniformBuffer[gptype];
+        if (!ubo || ubo->getSizeInBytes() < params.size())
+        {
+            ubo = HardwareBufferManager::getSingleton().createUniformBuffer(params.size());
+        }
+
+        ubo->writeData(0, params.size(), params.data(), true);
+
+        return ubo;
+    }
     //-----------------------------------------------------------------------
     RenderSystem::~RenderSystem()
     {
@@ -203,6 +212,9 @@ namespace Ogre {
         if((opt = mOptions.find("sRGB Gamma Conversion")) != end)
             miscParams.emplace("gamma", opt->second.currentValue);
 
+        if((opt = mOptions.find("HDR Display")) != end)
+            miscParams.emplace("hdrDisplay", opt->second.currentValue);
+
         if((opt = mOptions.find("Colour Depth")) != end)
             miscParams.emplace("colourDepth", opt->second.currentValue);
 
@@ -212,7 +224,9 @@ namespace Ogre {
         if((opt = mOptions.find("Display Frequency")) != end)
             miscParams.emplace("displayFrequency", opt->second.currentValue);
 
-        if((opt = mOptions.find("Content Scaling Factor")) != end)
+        // "Auto" means the window provider detects the scale of the monitor the
+        // window is created on; there is no usable value to pass along.
+        if ((opt = mOptions.find("Content Scaling Factor")) != end && opt->second.currentValue != "Auto")
             miscParams["contentScalingFactor"] = opt->second.currentValue;
 
         if((opt = mOptions.find("Rendering Device")) != end)
@@ -444,8 +458,7 @@ namespace Ogre {
         auto calcMode = tl._deriveTexCoordCalcMethod();
         if(calcMode == TEXCALC_PROJECTIVE_TEXTURE)
         {
-            auto frustum = tl.getEffects().find(TextureUnitState::ET_PROJECTIVE_TEXTURE)->second.frustum;
-            _setTextureCoordCalculation(texUnit, calcMode, frustum);
+            _setTextureCoordCalculation(texUnit, calcMode, tl.getProjectiveTexturingFrustum());
         }
         else
         {
@@ -500,9 +513,19 @@ namespace Ogre {
     //-----------------------------------------------------------------------
     void RenderSystem::setDepthBufferFor( RenderTarget *renderTarget )
     {
-        uint16 poolId = renderTarget->getDepthBufferPool();
-        if( poolId == DepthBuffer::POOL_NO_DEPTH )
+        uint16 poolNum = renderTarget->getDepthBufferPool();
+        if( poolNum == RBP_NONE )
             return; //RenderTarget explicitly requested no depth buffer
+
+        uint32 poolId = HashCombine(0, poolNum);
+        poolId = HashCombine(poolId, renderTarget->getFSAA());
+
+        if(!getCapabilities()->hasCapability(RSC_RTT_INDEPENDENT_BUFFER_SIZE))
+        {
+            //Depth buffer must be EXACT same size as RT
+            poolId = HashCombine(poolId, renderTarget->getWidth());
+            poolId = HashCombine(poolId, renderTarget->getHeight());
+        }
 
         //Find a depth buffer in the pool
         bool bAttached = false;
@@ -518,7 +541,6 @@ namespace Ogre {
 
             if( newDepthBuffer )
             {
-                newDepthBuffer->_setPoolId( poolId );
                 mDepthBufferPool[poolId].push_back( newDepthBuffer );
 
                 bAttached = renderTarget->attachDepthBuffer( newDepthBuffer );
@@ -556,14 +578,20 @@ namespace Ogre {
         // Remove all the render targets. Destroy primary target last since others may depend on it.
         // Keep mRenderTargets valid all the time, so that render targets could receive
         // appropriate notifications, for example FBO based about GL context destruction.
-        RenderTarget* primary {nullptr};
-        for (auto &&a : mRenderTargets) {
-            if (!primary && a.second->isPrimary()) {
-                primary = a.second;
-                continue;
+        RenderTarget* primary = 0;
+        for (RenderTargetMap::iterator it = mRenderTargets.begin(); it != mRenderTargets.end(); /* note - no increment */)
+        {
+            RenderTarget* current = it->second;
+            if (!primary && current->isPrimary())
+            {
+                ++it;
+                primary = current;
             }
-            OGRE_DELETE a.second;
-            mRenderTargets.erase(a.first);
+            else
+            {
+                it = mRenderTargets.erase(it);
+                OGRE_DELETE current;
+            }
         }
         OGRE_DELETE primary;
         mRenderTargets.clear();
@@ -591,22 +619,6 @@ namespace Ogre {
     void RenderSystem::_beginGeometryCount(void)
     {
         mBatchCount = mFaceCount = mVertexCount = 0;
-
-    }
-    //-----------------------------------------------------------------------
-    unsigned int RenderSystem::_getFaceCount(void) const
-    {
-        return static_cast< unsigned int >( mFaceCount );
-    }
-    //-----------------------------------------------------------------------
-    unsigned int RenderSystem::_getBatchCount(void) const
-    {
-        return static_cast< unsigned int >( mBatchCount );
-    }
-    //-----------------------------------------------------------------------
-    unsigned int RenderSystem::_getVertexCount(void) const
-    {
-        return static_cast< unsigned int >( mVertexCount );
     }
     //-----------------------------------------------------------------------
     void RenderSystem::_render(const RenderOperation& op)
@@ -692,15 +704,15 @@ namespace Ogre {
         if (mCurrentPassIterationCount <= 1)
             return false;
 
-        // Update derived depth bias
+        --mCurrentPassIterationCount;
+        ++mCurrentPassIterationNum;
+
+        // Update derived depth bias for the next iteration
         if (mDerivedDepthBias)
         {
             _setDepthBias(mDerivedDepthBiasBase + mDerivedDepthBiasMultiplier * mCurrentPassIterationNum,
                           mDerivedDepthBiasSlopeScale);
         }
-
-        --mCurrentPassIterationCount;
-        ++mCurrentPassIterationNum;
 
         const uint16 mask = GPV_PASS_ITERATION_NUMBER;
 
@@ -801,11 +813,20 @@ namespace Ogre {
         return MSN_DEFAULT;
     }
     //---------------------------------------------------------------------
-    void RenderSystem::setGlobalInstanceVertexBuffer( const HardwareVertexBufferSharedPtr &val )
+    void RenderSystem::setGlobalInstanceVertexBuffer(const HardwareVertexBufferSharedPtr& val)
     {
         OgreAssert(!val || val->isInstanceData(), "not an instance buffer");
-        mGlobalInstanceVertexBuffer = val;
+        mSchemeInstancingData[_getDefaultViewportMaterialScheme()].vertexBuffer = val;
     }
+    void RenderSystem::enableSchemeInstancing(const String& materialScheme, const HardwareVertexBufferPtr& buffer,
+                                              VertexDeclaration* decl, uint32 instanceCount)
+    {
+        OgreAssert(!buffer || buffer->isInstanceData(), "not an instance buffer");
+        OgreAssert(decl, "null vertex declaration");
+        OgreAssert(instanceCount > 1, "instance count must be greater than 1");
+        mSchemeInstancingData.emplace(materialScheme, GlobalInstancingData{buffer, decl, instanceCount});
+    }
+
     //---------------------------------------------------------------------
     void RenderSystem::getCustomAttribute(const String& name, void* pData)
     {
@@ -858,6 +879,28 @@ namespace Ogre {
         optSRGB.possibleValues.push_back("Yes");
         optSRGB.currentValue = optSRGB.possibleValues[0];
         mOptions[optSRGB.name] = optSRGB;
+
+        ConfigOption optHDRDisplay;
+        optHDRDisplay.name = "HDR Display";
+        optHDRDisplay.immutable = false;
+        optHDRDisplay.possibleValues.push_back("No");
+        optHDRDisplay.possibleValues.push_back("Yes");
+        optHDRDisplay.currentValue = optHDRDisplay.possibleValues[0];
+        mOptions[optHDRDisplay.name] = optHDRDisplay;
+
+        // Windows are sized in view points while the backbuffer is allocated in
+        // pixels. "Auto" lets the window provider detect the scale of the monitor
+        // the window is created on; the list is for discoverability only, the
+        // value can be anything the backend understands.
+        if (mOptions.find("Content Scaling Factor") == mOptions.end())
+        {
+            ConfigOption optContentScaling;
+            optContentScaling.name = "Content Scaling Factor";
+            optContentScaling.immutable = false;
+            optContentScaling.possibleValues = {"Auto", "1.0", "1.25", "1.5", "1.75", "2.0", "3.0"};
+            optContentScaling.currentValue = optContentScaling.possibleValues.front();
+            mOptions[optContentScaling.name] = optContentScaling;
+        }
 
 #if OGRE_NO_QUAD_BUFFER_STEREO == 0
         ConfigOption optStereoMode;

@@ -146,7 +146,7 @@ You can also create Mesh objects manually by calling the Ogre::MeshManager::crea
 
 Mesh objects are the basis for the individual movable objects in the world, which are called @ref Entities.
 
-Mesh objects can also be animated using See @ref Skeletal-Animation.
+Mesh objects can also be animated using @ref Skeletal-Animation and @ref Vertex-Animation.
 
 # Entities {#Entities}
 
@@ -166,19 +166,23 @@ When an Ogre::Entity is created based on this Mesh, it is composed of (possibly)
 
 # Materials {#Materials}
 
-The Ogre::Material object controls how objects in the scene are rendered. It specifies what basic surface properties objects have such as reflectance of colours, shininess etc, how many texture layers are present, what images are on them and how they are blended together, what special effects are applied such as environment mapping, what culling mode is used, how the textures are filtered etc.
+The Ogre::Material is your primary tool for controlling how objects in your scene look. While the shape of an object is defined by its mesh, the material dictates everything else about its appearance. It specifies what basic surface properties objects have (like reflectance of colours, shininess etc.), texture layers (including their images, filtering, and how they are blended together), special effects (such as environment mapping), culling modes and more.
 
-Materials can either be set up programmatically, by calling Ogre::MaterialManager::create and tweaking the settings, or by specifying it in a ’script’ which is loaded at runtime. See [Material Scripts](@ref Material-Scripts) for more info.
+## Managing {#Materials-Manage}
 
-Basically everything about the appearance of an object apart from its shape is controlled by the Material class.
+The Ogre::MaterialManager manages the collection of materials available to the scene. Materials can either be set up programmatically, by calling Ogre::MaterialManager::create and tweaking the settings, or by specifying it in a ’script’ which is loaded at runtime. See @ref Material-Scripts for more info.
 
-The Ogre::MaterialManager class manages the master list of materials available to the scene. The list can be added to by the application by calling Ogre::MaterialManager::create, or by loading a Mesh (which will in turn load material properties).
+Entities automatically have Material’s associated with them if they use a Ogre::Mesh object, since the Ogre::Mesh object typically sets up its required materials on loading. You can also customise the material used by an entity as described in @ref Entities. Just create a new Material, set it up how you like (you can copy an existing material into it if you like using a standard assignment statement) and point the SubEntity entries at it using Ogre::SubEntity::setMaterial().
 
-@copydetails Ogre::MaterialManager::getDefaultSettings()
+## Structure {#Materials-Structure}
 
-You can alter these settings by calling Ogre::MaterialManager::getDefaultSettings() and making the required changes to the Material which is returned.
+A material comprises one or more @ref Techniques, which can be thought of as distinct "recipes" for rendering the material. Providing multiple techniques allows you to define lower levels of detail for materials, conserving rendering power when objects are distant or rendered as reflections.
+Furthermore, each technique can be associated with a scheme, enabling you to switch the entire rendering pipeline.
+By registering a Ogre::MaterialManager::Listener, you can even generate techniques on-the-fly for new schemes. The @ref rtss leverages this concept by adding a shader-based technique for materials that lack their own shaders.
 
-Entities automatically have Material’s associated with them if they use a Ogre::Mesh object, since the Ogre::Mesh object typically sets up its required materials on loading. You can also customise the material used by an entity as described in @ref Entities. Just create a new Material, set it up how you like (you can copy an existing material into it if you like using a standard assignment statement) and point the SubEntity entries at it using Ogre::SubEntity::setMaterialName().
+Each technique can be made up of several @ref Passes, that is a complete render of the object can be performed multiple times with different settings in order to produce composite effects. Each pass has a number of top-level attributes such as ’ambient’ to set the amount & colour of the ambient light reflected by the material. Some of these options do not apply if you are using vertex programs, See @ref Passes for more details.
+
+Within each pass, there can be zero or many @ref Texture-Units in use. These define the texture to be used, and optionally some blending operations (which use multitexturing) and texture effects.
 
 
 
@@ -335,34 +339,32 @@ OgreAssimpConverter [parameters] sourcefile [destination]
 
 # Exporters {#Exporters}
 
-Exporters are plugins to 3D modelling tools which write meshes and skeletal animation to file formats which OGRE can use for realtime rendering. The files the exporters write end in .mesh and .skeleton respectively.
+Exporters are plugins to 3D modelling tools which write meshes and skeletal animation to file formats which OGRE can use for realtime rendering. The files the exporters write end in `.mesh` and `.skeleton` respectively.
 
 Each exporter has to be written specifically for the modeller in question, although they all use a common set of facilities provided by  Ogre::MeshSerializer and Ogre::SkeletonSerializer. They also normally require you to own the modelling tool.
 
-All the exporters here can be built from the source code, or you can download precompiled versions from the OGRE web site.
+Full documentation for each exporter is provided along with the exporter itself, and there is a [selection of the currently supported modelling tools at OGRECave](https://github.com/OGRECave).
 
-## A Note About Modelling / Animation For OGRE
+<a name="autotoc_md32"></a> <!-- legacy anchor by tools of Ogre 14.2.5 and earlier -->
+## Empty material names {#empty-material-names}
 
-There are a few rules when creating an animated model for OGRE:
+All mesh files are required to have a material name set, otherwise most mesh tools will fail with an exception.
+Even if they don't, the exception will happen deep inside the render-loop which is way harder to debug (unless you set the material programmatically).
+
+To set a material name for the mesh, you have these options:
+
+ - Re-export the mesh, making sure that a material has been assigned.
+ - Edit the mesh.xml file to set a material name and reprocess the xml with @c OgreXMLConverter.
+
+## Skeletal animation
+
+There are a few rules when creating an animated model:
 
 -   You must have no more than 4 weighted bone assignments per vertex. If you have more, OGRE will eliminate the lowest weighted assignments and re-normalise the other weights. This limit is imposed by hardware blending limitations.
 -   All vertices must be assigned to at least one bone - assign static vertices to the root bone.
 -   At the very least each bone must have a keyframe at the beginning and end of the animation.
 
 If you’re creating non-animated meshes, then you do not need to be concerned with the above.
-
-Full documentation for each exporter is provided along with the exporter itself, and there is a [selection of the currently supported modelling tools at OGRECave](https://github.com/OGRECave).
-
-## A Note About empty Material Names
-
-All mesh files are required to have a material name set, otherwise most mesh tools will fail with an exception.
-Even if they don't, the exception will happen deep inside the render-loop which is way harder to debug  (unless you set the material programmatically).
-
-To set a material name for the mesh, you have these options:
-
- - Re-export the mesh from your preferred DCC (Digital Content Creator) exporter, making sure that a material has been assigned.
- - Edit the mesh.xml file to set a material name and reprocess the xml with @c OgreXMLConverter.
- - Edit the mesh file with [MeshMagick](https://github.com/OGRECave/meshmagick) to set a material name
 
 @page Shadows Shadows
 
@@ -393,7 +395,7 @@ mSceneMgr->setShadowTechnique(SHADOWTYPE_STENCIL_ADDITIVE);
 2.  Create one or more lights. Note that not all light types are necessarily supported by all shadow techniques, you should check the sections about each technique to check. Note that if certain lights should not cast shadows, you can turn that off by calling setCastShadows(false) on the light, the default is true.
 3.  Disable shadow casting on objects which should not cast shadows. Call setCastShadows(false) on objects you don’t want to cast shadows, the default for all objects is to cast shadows.
 4.  Configure shadow far distance. You can limit the distance at which shadows are considered for performance reasons, by calling Ogre::SceneManager::setShadowFarDistance.
-5.  Turn off the receipt of shadows on materials that should not receive them. You can turn off the receipt of shadows (note, not the casting of shadows - that is done per-object) by calling Material::setReceiveShadows or using the receive\_shadows material attribute. This is useful for materials which should be considered self-illuminated for example. Note that transparent materials are typically excluded from receiving and casting shadows, although see the [transparency\_casts\_shadows](#transparency_005fcasts_005fshadows) option for exceptions.
+5.  Turn off the receipt of shadows on materials that should not receive them. You can turn off the receipt of shadows (note, not the casting of shadows - that is done per-object) by calling Material::setReceiveShadows or using the receive\_shadows material attribute. This is useful for materials which should be considered self-illuminated for example. Note that transparent materials are typically excluded from receiving and casting shadows, although see the [transparency_casts_shadows](#transparency_005fcasts_005fshadows) option for exceptions.
 
 # Opting out of shadows {#Opting-out-of-shadows}
 
@@ -645,7 +647,11 @@ Note a poolId of 0 will make the shadow textures not to use a depth buffer, whic
 
 Texture shadows have one major advantage over stencil shadows - the data used to represent them can be referenced in regular shaders. Whilst the default texture shadow modes (SHADOWTYPE\_TEXTURE\_MODULATIVE and SHADOWTYPE\_TEXTURE\_ADDITIVE) automatically render shadows for you, their disadvantage is that because they are generalised add-ons to your own materials, they tend to take more passes of the scene to use. In addition, you don’t have a lot of control over the composition of the shadows.
 
-Here is where ’integrated’ texture shadows step in. Both of the texture shadow types above have alternative versions called SHADOWTYPE\_TEXTURE\_MODULATIVE\_INTEGRATED and SHADOWTYPE\_TEXTURE\_ADDITIVE\_INTEGRATED, where instead of rendering the shadows for you, it just creates the texture shadow and then expects you to use that shadow texture as you see fit when rendering receiver objects in the scene. The downside is that you have to take into account shadow receipt in every one of your materials if you use this option - the upside is that you have total control over how the shadow textures are used. The big advantage here is that you can can perform more complex shading, taking into account shadowing, than is possible using the generalised bolt-on approaches, AND you can probably write them in a smaller number of passes, since you know precisely what you need and can combine passes where possible. When you use one of these shadowing approaches, the only difference between additive and modulative is the colour of the casters in the shadow texture (the shadow colour for modulative, black for additive) - the actual calculation of how the texture affects the receivers is of course up to you. No separate modulative pass will be performed, and no splitting of your materials into ambient / per-light / decal etc will occur - absolutely everything is determined by your original material (which may have modulative passes or per-light iteration if you want of course, but it’s not required).
+Here is where ’integrated’ texture shadows step in. Both of the texture shadow types above have alternative versions called SHADOWTYPE\_TEXTURE\_MODULATIVE\_INTEGRATED and SHADOWTYPE\_TEXTURE\_ADDITIVE\_INTEGRATED, where instead of rendering the shadows for you, it just creates the texture shadow and then expects you to use that shadow texture as you see fit when rendering receiver objects in the scene.
+
+The downside is that you have to take into account shadow receipt in every one of your materials if you use this option - the upside is that you have total control over how the shadow textures are used. The big advantage here is that you can can perform more complex shading, taking into account shadowing, than is possible using the generalised bolt-on approaches, AND you can probably write them in a smaller number of passes, since you know precisely what you need and can combine passes where possible. No separate modulative pass will be performed, and no splitting of your materials into ambient / per-light / decal etc will occur - absolutely everything is determined by your original material (which may have modulative passes or per-light iteration if you want of course, but it’s not required).
+
+@note In this case the ’additive’ aspect of the shadow technique just affects the colour of the shadow texture (the shadow colour for modulative, black for additive) and it’s up to you to combine the shadow textures in your receivers however you like.
 
 You reference a shadow texture in a material which implements this approach by using the `content_type shadow` directive in your @ref Texture-Units. It implicitly references a shadow texture based on the number of times you’ve used this directive in the same pass, and the light\_start option or light-based pass iteration, which might start the light index higher than 0.
 
@@ -752,11 +758,9 @@ Note that when classifying a diffuse/specular programmable pass, Ogre checks to 
 
 So clearly, when you use additive light masking as a shadow technique, you need to make sure that programmable passes you use are properly set up so that they can be classified correctly. However, also note that the changes you have to make to ensure the classification is correct does not affect the way the material renders when you choose not to use additive lighting, so the principle that you should be able to use the same material definitions for all lighting scenarios still holds. Here is an example of a programmable material which will be classified correctly by the illumination pass classifier:
 
-@snippet Samples/Media/materials/scripts/Examples-Advanced.material normal_map_multipass
+@snippet Samples/Media/materials/scripts/RTShaderSystem.material normal_map_multipass
 
-Note that if you’re using texture shadows you have the additional option of using @ref Integrated-Texture-Shadows rather than being forced to use this explicit sequence - allowing you to compress the number of passes into a much smaller number at the expense of defining an upper number of shadow casting lights. In this case the ’additive’ aspect of the shadow technique just affects the colour of the shadow texture and it’s up to you to combine the shadow textures in your receivers however you like.
-
-<a name="Static-Lighting"></a>
+Note that if you’re using texture shadows you have the additional option of using @ref Integrated-Texture-Shadows rather than being forced to use this explicit sequence - allowing you to compress the number of passes into a much smaller number at the expense of defining an upper number of shadow casting lights.
 
 ## Static Lighting {#Static-Lighting}
 
@@ -764,7 +768,7 @@ Despite their power, additive lighting techniques have an additional limitation;
 
 @page Animation Animation
 
-OGRE supports a pretty flexible animation system that allows you to script animation for several different purposes:
+OGRE supports a pretty flexible keyframe based animation system that allows you to script animation for several different purposes:
 
 <dl compact="compact">
 <dt>@ref SceneNode-Animation</dt> <dd>
@@ -780,11 +784,15 @@ Using OGRE’s extensible class structure to animate any value.
 
 @tableofcontents
 
+The diagram below shows the relationship between the different animation classes in OGRE:
+
+![](AnimationSystem.svg)
+
 # Animation State {#Animation-State}
 
-When an entity containing animation of any type is created, it is given an ’animation state’ object per animation to allow you to specify the animation state of that single entity (you can animate multiple entities using the same animation definitions, OGRE sorts the reuse out internally).
+When an entity with any kind of animation is created, an 'animation state' object is assigned to each animation. This allows you to control both the weight and the time position (where applicable) for applying the animation to that specific entity. You can reuse the same animation definitions across multiple entities, and OGRE handles the internal management of this reuse.
 
-You can retrieve a pointer to the AnimationState object by calling Ogre::Entity::getAnimationState. You can then call methods on this returned object to update the animation, probably in the frameStarted event. Each AnimationState needs to be enabled using the setEnabled method before the animation it refers to will take effect, and you can set both the weight and the time position (where appropriate) to affect the application of the animation using correlating methods. AnimationState also has a very simple method ’addTime’ which allows you to alter the animation position incrementally, and it will automatically loop for you. addTime can take positive or negative values (so you can reverse the animation if you want).
+You can retrieve a pointer to the Ogre::AnimationState object by calling Ogre::Entity::getAnimationState. You can then call methods on this returned object to update the animation, probably in the @c frameStarted event. Each AnimationState needs to be enabled using the @c setEnabled method before the animation it refers to will take effect. AnimationState also has a very simple method @c addTime which allows you to alter the animation position incrementally, and it will automatically loop for you. addTime can take positive or negative values (so you can reverse the animation if you want).
 
 
 # Skeletal Animation {#Skeletal-Animation}
@@ -802,7 +810,7 @@ There are many grades of skeletal animation, and not all engines (or modellers f
 -   A vertex can be assigned to multiple bones and assigned weightings for smoother skinning
 -   Multiple animations can be applied to a mesh at the same time, again with a blend weighting
 
-Skeletons and the animations which go with them are held in .skeleton files, which are produced by the OGRE exporters. These files are loaded automatically when you create an Entity based on a Mesh which is linked to the skeleton in question. You then use @ref Animation-State to set the use of animation on the entity in question.
+Skeletons and the animations which go with them are held in `.skeleton` files, which are produced by the OGRE exporters. These files are loaded automatically when you create an Entity based on a Mesh which is linked to the skeleton in question. You then use @ref Animation-State to set the use of animation on the entity in question.
 
 Skeletal animation can be performed in software, or implemented in shaders (hardware skinning). Clearly the latter is preferable, since it takes some of the work away from the CPU and gives it to the graphics card, and also means that the vertex data does not need to be re-uploaded every frame. This is especially important for large, detailed models. You should try to use hardware skinning wherever possible; this basically means assigning a material which has a vertex program powered technique. See @ref Skeletal-Animation-in-Vertex-Programs for more details. Skeletal animation can be combined with vertex animation, See @ref Combining-Skeletal-and-Vertex-Animation.
 
@@ -810,7 +818,11 @@ Skeletal animation can be performed in software, or implemented in shaders (hard
 
 SceneNode animation is created from the SceneManager in order to animate the movement of SceneNodes, to make any attached objects move around automatically. You can see this performing a camera swoop in the CameraTrack Sample, or controlling how the fish move around in the pond in the Fresnel Sample.
 
-At its heart, scene node animation is mostly the same code which animates the underlying skeleton in skeletal animation. After creating the main Animation using Ogre::SceneManager::createAnimation you can create a NodeAnimationTrack per SceneNode that you want to animate, and create keyframes which control its position, orientation and scale which can be interpolated linearly or via splines. You use @ref Animation-State in the same way as you do for skeletal/vertex animation, except you obtain the state from SceneManager instead of from an individual Entity. Animations are applied automatically every frame, or the state can be applied manually in advance using the \_applySceneAnimations() method on SceneManager. See the API reference for full details of the interface for configuring scene animations.
+At its heart, scene node animation is mostly the same code which animates the underlying skeleton in skeletal animation. After creating the main Animation using Ogre::SceneManager::createAnimation you can create a NodeAnimationTrack per SceneNode that you want to animate, and create keyframes which control its position, orientation and scale which can be interpolated linearly or via splines. You use @ref Animation-State in the same way as you do for skeletal/vertex animation, except you obtain the state from SceneManager instead of from an individual Entity.
+
+@note While AnimationStates are automatically created when an entity is created, you need to manually create them for scene node animations.
+
+AnimationStates are applied automatically every frame, or the state can be applied manually in advance using the Ogre::SceneManager::_applySceneAnimations() method. See the API reference for full details of the interface for configuring scene animations.
 
 # Vertex Animation {#Vertex-Animation}
 
@@ -888,20 +900,18 @@ Skeletal animation and vertex animation (of either subtype) can both be enabled 
 
 Combining the two is, from a user perspective, as simple as just enabling both animations at the same time. When it comes to using this feature efficiently though, there are a few points to bear in mind:
 
--   [Combined Hardware Skinning](#Combined-Hardware-Skinning)
--   [Submesh Splits](#Submesh-Splits)
+### Combined Hardware Skinning {#Combined-Hardware-Skinning}
 
-<a name="Combined-Hardware-Skinning"></a><a name="Combined-Hardware-Skinning-1"></a>
-
-## Combined Hardware Skinning
-
-For complex characters it is a very good idea to implement hardware skinning by including a technique in your materials which has a vertex program which can perform the kinds of animation you are using in hardware. See [Skeletal Animation in Vertex Programs](@ref Skeletal-Animation-in-Vertex-Programs), [Morph Animation in Vertex Programs](@ref Morph-Animation-in-Vertex-Programs), [Pose Animation in Vertex Programs](@ref Pose-Animation-in-Vertex-Programs). 
+For complex characters it is a very good idea to implement hardware skinning by including a technique in your materials which has a vertex program which can perform the kinds of animation you are using in hardware.
 
 When combining animation types, your vertex programs must support both types of animation that the combined mesh needs, otherwise hardware skinning will be disabled. You should implement the animation in the same way that OGRE does, i.e. perform vertex animation first, then apply skeletal animation to the result of that. Remember that the implementation of morph animation passes 2 absolute snapshot buffers of the from & to keyframes, along with a single parametric, which you have to linearly interpolate, whilst pose animation passes the base vertex data plus ’n’ pose offset buffers, and ’n’ parametric weight values. 
 
-<a name="Submesh-Splits"></a><a name="Submesh-Splits-1"></a>
+@see
+- @ref Skeletal-Animation-in-Vertex-Programs
+- @ref Morph-Animation-in-Vertex-Programs
+- @ref Pose-Animation-in-Vertex-Programs
 
-## Submesh Splits
+### Submesh Splits {#Submesh-Splits}
 
 If you only need to combine vertex and skeletal animation for a small part of your mesh, e.g. the face, you could split your mesh into 2 parts, one which needs the combination and one which does not, to reduce the calculation overhead. Note that it will also reduce vertex buffer usage since vertex keyframe / pose buffers will also be smaller. Note that if you use hardware skinning you should then implement 2 separate vertex programs, one which does only skeletal animation, and the other which does skeletal and vertex animation.
 
@@ -913,50 +923,49 @@ Apart from the specific animation types which may well comprise the most common 
 
 ## AnimableObject
 
-Ogre::AnimableObject is an abstract interface that any class can extend in order to provide access to a number of [AnimableValue](#AnimableValue)s. It holds a ’dictionary’ of the available animable properties which can be enumerated via the getAnimableValueNames method, and when its createAnimableValue method is called, it returns a reference to a value object which forms a bridge between the generic animation interfaces, and the underlying specific object property.
+Ogre::AnimableObject is an abstract interface that any class can implement in order to provide advertise that it has animable properties.
+The interface provides methods to list the animable properties, and to create Ogre::AnimableValue objects which can be used to animate those properties.
 
-One example of this is the Ogre::Light class. It extends AnimableObject and provides AnimableValues for properties such as "diffuseColour" and "attenuation". Animation tracks can be created for these values and thus properties of the light can be scripted to change. Other objects, including your custom objects, can extend this interface in the same way to provide animation support to their properties.
+One example of this is the Ogre::Light class. It extends AnimableObject and provides AnimableValues for properties such as @c "diffuseColour" and @c "attenuation". Animation tracks can be created for these values and thus properties of the light can be scripted to change. Other objects, including your custom objects, can extend this interface in the same way to provide animation support to their properties.
 
 <a name="AnimableValue"></a><a name="AnimableValue-1"></a>
 
 ## AnimableValue
 
-When implementing custom animable properties, you have to also implement a number of methods on the AnimableValue interface - basically anything which has been marked as unimplemented. These are not pure virtual methods simply because you only have to implement the methods required for the type of value you’re animating. Again, see the examples in Light to see how this is done.
+When implementing custom animable properties, you have to also implement a number of methods on the Ogre::AnimableValue interface - basically anything which has been marked as unimplemented. These are not pure virtual methods simply because you only have to implement the methods required for the type of value you’re animating. Again, see the examples in Light to see how this is done.
 
 
 @page Instancing Instancing
 
-Instancing significantly reduces the CPU overhead of submitting many separate draw calls and is a great technique for rendering trees, rocks, grass, RTS units and other groups of similar (but necessarily identical) objects.
+Modern graphics cards (GPUs) prefer to receive geometry in large
+batches. It is orders of magnitude faster to render 10 batches
+of 10,000 triangles than it is to render 10,000 batches of 10
+triangles, even though both result in the same number of on-screen
+triangles.
 
-OGRE supports a variety of techniques to speed up the rendering of many objects in the Scene.
+Therefore it is important when you are rendering a lot of geometry to
+batch things up into as few rendering calls as possible.
+
+%Ogre supports a variety of techniques to speed up the rendering of many objects in the Scene.
 
 <dl compact="compact">
 <dt>@ref Static-Geometry</dt>
-<dd>Pre-transforms and batches up meshes for efficient use as static geometry in a scene.</dd>
+<dd>@copybrief Ogre::StaticGeometry </dd>
 <dt>@ref Instance-Manager</dt>
-<dd>Instancing is a way of batching up geometry into a much more efficient form, but with some limitations, and still be able to move & animate it.</dd>
+<dd>Choose from different algorithms to batch up geometry and still be able to move & animate it. Requires manual setup and the algorithms have some limitations.</dd>
+<dt>[Auto-Instancing](@ref Instancing-in-Vertex-Programs)</dt>
+<dd>You can advertise instancing in you shaders and Ogre will batch the draw calls for you. Does not support animation.This is less efficient than the Explicit Instance Manager but requires no code changes and can be used with the RTSS.</dd>
 </dl>
 
 @tableofcontents
 
 # Static Geometry {#Static-Geometry}
-Modern graphics cards (GPUs) prefer to receive geometry in large batches.
-It is orders of magnitude faster to render 10 batches of 10,000 triangles than it is to render 10,000 batches of 10 triangles, even though both result in the same number of on-screen triangles.
 
-Therefore it is important when you are rendering a lot of geometry to batch things up into as few rendering calls as possible.
-This class allows you to build a batched object from a series of entities in order to benefit from this behaviour. Batching has implications of it's own though:
- - A geometry region cannot be subdivided; that means that the whole group will be displayed, or none of it will. This obivously has culling issues.
- - A single world transform must apply to the entire batch. Therefore once you have batched things, you can't move them around relative to each other.
-   That's why this class is most useful when dealing with static geometry (hence the name).
-   In addition, geometry is effectively duplicated, so if you add 3 entities based on the same mesh in different positions, they will use 3 times the geometry space than the movable version (which re-uses the same geometry).
-   So you trade memory and flexibility of movement for pure speed when using this class.
- - A single material must apply for each batch. In fact this class allows you to use multiple materials, but you should be aware that internally this means that there is one batch per material.
-   Therefore you won't gain as much benefit from the batching if you use many different materials; try to keep the number down.
+@copydetails Ogre::StaticGeometry
 
-@see Ogre::StaticGeometry
 @see [Tutorial - Static Geometry](@ref tut_StaticGeom)
 
-# Instance Manager {#Instance-Manager}
+# Explicit Instance Manager {#Instance-Manager}
 Instancing is a rendering technique to draw multiple instances of the same mesh using just one render call. There are two kinds of instancing:
 
 @par Software

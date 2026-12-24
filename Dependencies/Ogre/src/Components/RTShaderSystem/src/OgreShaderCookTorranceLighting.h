@@ -5,6 +5,7 @@
 #ifndef _ShaderCookTorranceLighting_
 #define _ShaderCookTorranceLighting_
 
+#include "OgreScriptCompiler.h"
 #include "OgreShaderPrerequisites.h"
 #ifdef RTSHADER_SYSTEM_BUILD_CORE_SHADERS
 #include "OgreShaderExPerPixelLighting.h"
@@ -42,15 +43,22 @@ public:
     */
     const String& getMetalRoughnessMapName() const { return mMetalRoughnessMapName; }
 
+    bool getTextureOcclusion() const { return mTextureOcclusion; }
+
     bool setParameter(const String& name, const String& value) override;
+
+    void setParameter(const String& name, const Any& value) override;
 
     bool createCpuSubPrograms(ProgramSet* programSet) override;
 
 private:
     String mMetalRoughnessMapName;
+    SamplerPtr mSampler;
     int mLightCount;
+    uint32 mTexCoordSet;
     uint8 mMRMapSamplerIndex;
     int8 mLtcLUT1SamplerIndex;
+    bool mTextureOcclusion;
 };
 
 class CookTorranceLightingFactory : public SubRenderStateFactory
@@ -58,8 +66,7 @@ class CookTorranceLightingFactory : public SubRenderStateFactory
 public:
     const String& getType() const override;
 
-    SubRenderState* createInstance(ScriptCompiler* compiler, PropertyAbstractNode* prop, Pass* pass,
-                                   SGScriptTranslator* translator) override;
+    SubRenderState* createInstance(const ScriptProperty& prop, Pass* pass, SGScriptTranslator* translator) override;
     void writeInstance(MaterialSerializer* ser, SubRenderState* subRenderState, Pass* srcPass, Pass* dstPass) override;
 
 protected:

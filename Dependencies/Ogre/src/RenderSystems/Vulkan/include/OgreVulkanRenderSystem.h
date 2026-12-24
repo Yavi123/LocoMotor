@@ -47,6 +47,9 @@ namespace Ogre
     * Implementation of Vulkan as a rendering system.
     *  @{
     */
+
+    #define USE_VALIDATION_LAYERS 0
+
     class _OgreVulkanExport VulkanRenderSystem : public RenderSystem
     {
         friend class VulkanSampler;
@@ -124,6 +127,32 @@ namespace Ogre
 
         std::shared_ptr<VulkanDescriptorPool> mDescriptorPool;
 
+        /// Reused for every draw to avoid allocations
+        std::vector<VkVertexInputAttributeDescription> mVertexInputs;
+        std::vector<VkVertexInputBindingDescription> mBufferBindings;
+        std::vector<VkBuffer> mVertexBuffers;
+
+        /// State bound in the current render pass, to skip redundant binds
+        std::vector<VkBuffer> mBoundVertexBuffers;
+        VkBuffer mBoundIndexBuffer;
+        VkIndexType mBoundIndexType;
+        VkPipeline mBoundPipeline;
+        VkDescriptorSet mBoundDescriptorSet;
+        std::array<uint32, 2> mBoundUBODynOffsets;
+        VkViewport mBoundViewport;
+        std::array<float, 2> mBoundDepthBias;
+        std::array<uint32, 3> mBoundStencilParams;
+
+        /// Dynamic state, i.e. not part of the pipeline objects
+        std::array<float, 2> mDepthBias; ///< constant and slope scale factor
+        std::array<uint32, 3> mStencilParams; ///< compare mask, write mask and reference
+        /// Forget the bound state, so the next draw binds everything
+        void resetBoundState();
+        /// Bind the descriptor set and auto param offsets, if they changed since the last draw
+        void bindDescriptorSet(VkCommandBuffer cmdBuffer);
+        /// Record the dynamic pipeline state that changed since the last draw
+        void setDynamicState(VkCommandBuffer cmdBuffer);
+
         // clears the pipeline cache
         void clearPipelineCache();
 
@@ -184,9 +213,6 @@ namespace Ogre
         virtual void deinitGPUProfiling( void );
         virtual void beginGPUSampleProfile( const String &name, uint32 *hashCache );
         virtual void endGPUSampleProfile( const String &name );
-
-        void initialiseFromRenderSystemCapabilities( RenderSystemCapabilities *caps,
-                                                             RenderTarget *primary ) override;
 
         void executeRenderPassDescriptorDelayedActions( bool officialCall = true );
         void endRenderPassDescriptor();

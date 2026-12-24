@@ -9,23 +9,26 @@
 
 # Configure Tests build
 if (OGRE_BUILD_TESTS)
+  # enable CTest
+  ENABLE_TESTING()
+  INCLUDE(CTest)
 
-  if(NOT EXISTS ${PROJECT_BINARY_DIR}/googletest-1.11.0)
+  set(GTEST_VERSION 1.16.0)
+  if(NOT EXISTS ${PROJECT_BINARY_DIR}/googletest-${GTEST_VERSION})
     message(STATUS "Building gtest")
-    file(DOWNLOAD
-        https://github.com/google/googletest/archive/refs/tags/release-1.11.0.tar.gz
-        ${PROJECT_BINARY_DIR}/release-1.11.0.tar.gz)
-    execute_process(COMMAND ${CMAKE_COMMAND}
-        -E tar xf release-1.11.0.tar.gz WORKING_DIRECTORY ${PROJECT_BINARY_DIR})
+    ogre_download_dependency(GTEST_SOURCE_DIR googletest-${GTEST_VERSION}
+        https://github.com/google/googletest/releases/download/v${GTEST_VERSION}/googletest-${GTEST_VERSION}.tar.gz)
     execute_process(COMMAND ${BUILD_COMMAND_COMMON}
-        ${PROJECT_BINARY_DIR}/googletest-release-1.11.0
+        ${GTEST_SOURCE_DIR}
         -Dgtest_force_shared_crt=TRUE
         -DBUILD_GMOCK=FALSE
-        WORKING_DIRECTORY ${PROJECT_BINARY_DIR}/googletest-release-1.11.0)
-    execute_process(COMMAND ${CMAKE_COMMAND}
-        --build ${PROJECT_BINARY_DIR}/googletest-release-1.11.0 ${BUILD_COMMAND_OPTS})
+        # Debug and Release are installed next to each other
+        -DCMAKE_DEBUG_POSTFIX=d
+        WORKING_DIRECTORY ${GTEST_SOURCE_DIR})
+    ogre_build_dependency(${GTEST_SOURCE_DIR})
   endif()
   find_package(GTest REQUIRED CONFIG)
+  ogre_map_imported_config(GTest::gtest)
   include_directories(${CMAKE_CURRENT_SOURCE_DIR}/Common/include)
 
     # unit tests are go!
@@ -85,6 +88,12 @@ if (OGRE_BUILD_TESTS)
     add_test(NAME Test_Ogre
         COMMAND $<TARGET_FILE_NAME:Test_Ogre>
         WORKING_DIRECTORY $<TARGET_FILE_DIR:Test_Ogre>)
+
+    if(OGRE_BUILD_COMPONENT_PYTHON)
+        add_test(NAME Test_Python_Ogre
+            COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/Python/ogre_test.py
+            WORKING_DIRECTORY $<TARGET_FILE_DIR:Ogre>)
+    endif()
 
     if(ANDROID)
         set_target_properties(Test_Ogre PROPERTIES LINK_FLAGS -pie)
@@ -157,3 +166,33 @@ if (OGRE_BUILD_TESTS)
     
     add_subdirectory(VisualTests)
 endif (OGRE_BUILD_TESTS)
+
+if(OGRE_BUILD_FUZZERS)
+  set(LIB_FUZZING_ENGINE "-fsanitize=fuzzer")
+  if(DEFINED ENV{LIB_FUZZING_ENGINE})
+    set(LIB_FUZZING_ENGINE "$ENV{LIB_FUZZING_ENGINE}")
+  endif()
+  add_executable(image_fuzz fuzz/image_fuzz.cpp)
+  target_link_libraries(image_fuzz OgreMain Codec_STBI ${LIB_FUZZING_ENGINE})
+  target_compile_features(image_fuzz PRIVATE cxx_std_17)
+
+  add_executable(stream_fuzz fuzz/stream_fuzz.cpp)
+  target_link_libraries(stream_fuzz OgreMain ${LIB_FUZZING_ENGINE})
+  target_compile_features(stream_fuzz PRIVATE cxx_std_17)
+
+  add_executable(zip_fuzz fuzz/zip_fuzz.cpp)
+  target_link_libraries(zip_fuzz OgreMain ${LIB_FUZZING_ENGINE})
+  target_compile_features(zip_fuzz PRIVATE cxx_std_17)
+
+  add_executable(dds_fuzz fuzz/dds_fuzz.cpp)
+  target_link_libraries(dds_fuzz OgreMain ${LIB_FUZZING_ENGINE})
+  target_compile_features(dds_fuzz PRIVATE cxx_std_17)
+
+  add_executable(ogre_deep_fuzz fuzz/ogre_deep_fuzz.cpp)
+  target_link_libraries(ogre_deep_fuzz OgreMain ${LIB_FUZZING_ENGINE})
+  target_compile_features(ogre_deep_fuzz PRIVATE cxx_std_17)
+
+  add_executable(script_fuzz fuzz/script_fuzz.cpp)
+  target_link_libraries(script_fuzz OgreMain ${LIB_FUZZING_ENGINE})
+  target_compile_features(script_fuzz PRIVATE cxx_std_17)
+endif ()

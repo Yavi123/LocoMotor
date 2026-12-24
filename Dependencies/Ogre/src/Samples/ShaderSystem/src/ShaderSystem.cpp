@@ -67,7 +67,6 @@ Sample_ShaderSystem::Sample_ShaderSystem() :
     mInstancedViewportsEnable = false;
     mInstancedViewportsSubRenderState = NULL;
     mInstancedViewportsFactory = NULL;
-    mBbsFlare = NULL;
     mAddedLotsOfModels = false;
     mNumberOfModelsAdded = 0;
     mCurrentBlendMode = NUM_BLEND_MODES - 1;
@@ -220,8 +219,13 @@ bool Sample_ShaderSystem::frameRenderingQueued( const FrameEvent& evt )
 //-----------------------------------------------------------------------
 void Sample_ShaderSystem::setupContent()
 {
-    mTextureAtlasFactory = OGRE_NEW TextureAtlasSamplerFactory;
-    mShaderGenerator->addSubRenderStateFactory(mTextureAtlasFactory);
+    // TextureAtlasSamplerFactory is a Singleton; use the base-class deleter to avoid
+    // instantiating Singleton<T>::~Singleton() in this translation unit.
+    mTextureAtlasFactory.reset(new TextureAtlasSamplerFactory);
+    mShaderGenerator->addSubRenderStateFactory(mTextureAtlasFactory.get());
+
+    mInstancedViewportsFactory = std::make_unique<ShaderExInstancedViewportsFactory>();
+    mShaderGenerator->addSubRenderStateFactory(mInstancedViewportsFactory.get());
 
     // Setup default effects values.
     mCurLightingModel       = SSLM_PerPixelLighting;
@@ -241,7 +245,7 @@ void Sample_ShaderSystem::setupContent()
     mSceneMgr->setSkyBox(true, "Examples/SceneSkyBox2");
 
     MeshManager::getSingleton().createPlane("Myplane",
-        ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME, Plane(Vector3::UNIT_Y, 0),
+        RGN_DEFAULT, Plane(Vector3::UNIT_Y, 0),
         1500,1500,25,25,true,1,60,60,Vector3::UNIT_Z);
 
     Entity* pPlaneEnt = mSceneMgr->createEntity( "plane", "Myplane" );
@@ -255,9 +259,9 @@ void Sample_ShaderSystem::setupContent()
     for (const auto & curMeshName : MESH_ARRAY)
     {
         MeshPtr pMesh = MeshManager::getSingleton().load(curMeshName,
-            ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME,    
-            HardwareBuffer::HBU_DYNAMIC_WRITE_ONLY, 
-            HardwareBuffer::HBU_STATIC_WRITE_ONLY, 
+            RGN_DEFAULT,
+            HBU_CPU_TO_GPU,
+            HBU_GPU_ONLY,
             true, true); //so we can still read it
 
         // Build tangent vectors, all our meshes use only 1 texture coordset 
@@ -402,6 +406,11 @@ void Sample_ShaderSystem::setupUI()
 #ifdef RTSHADER_SYSTEM_BUILD_EXT_SHADERS
     mShadowMenu->addItem("PSSM 3");
     mShadowMenu->addItem("PSSM debug");
+
+    if(Root::getSingleton().getRenderSystem()->getCapabilities()->hasCapability(RSC_VP_RT_INDEX_ANY_SHADER))
+    {
+        mShadowMenu->addItem("PSSM3 SP");
+    }
 #endif
 
 
@@ -446,13 +455,13 @@ void Sample_ShaderSystem::cleanupContent()
     // UnLoad sample meshes and generate tangent vectors.
     for (const auto & curMeshName : MESH_ARRAY)
     {
-        MeshManager::getSingleton().unload(curMeshName, ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
+        MeshManager::getSingleton().unload(curMeshName, RGN_DEFAULT);
     }
     
-    MeshManager::getSingleton().remove(MAIN_ENTITY_MESH, ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
+    MeshManager::getSingleton().remove(MAIN_ENTITY_MESH, RGN_DEFAULT);
     mTargetEntities.clear();
 
-    MeshManager::getSingleton().remove("Myplane", ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
+    MeshManager::getSingleton().remove("Myplane", RGN_DEFAULT);
 
     mSceneMgr->destroyQuery(mRayQuery);
 }
@@ -535,9 +544,8 @@ static void setNormalMap(Pass* pass, const String& normalMapName)
 
 void Sample_ShaderSystem::generateShaders(Entity* entity)
 {
-    for (unsigned int i=0; i < entity->getNumSubEntities(); ++i)
+    for (auto* curSubEntity : entity->getSubEntities())
     {
-        SubEntity* curSubEntity = entity->getSubEntity(i);
         MaterialPtr curMaterial = curSubEntity->getMaterial();
         bool success;
 
@@ -667,14 +675,6 @@ void Sample_ShaderSystem::createDirectionalLight()
     // create pivot node
     mDirectionalLightNode = mSceneMgr->getRootSceneNode()->createChildSceneNode();
     mDirectionalLightNode->setDirection(dir);
-
-    // Create billboard set.
-    mBbsFlare = mSceneMgr->createBillboardSet();
-    mBbsFlare->setMaterialName("Examples/Flare3");
-    mBbsFlare->createBillboard(-dir * 500.0)->setColour(light->getDiffuseColour());
-    mBbsFlare->setCastShadows(false);
-    
-    mDirectionalLightNode->attachObject(mBbsFlare);
     mDirectionalLightNode->attachObject(light);
 }
 
@@ -737,7 +737,7 @@ void Sample_ShaderSystem::addModelToScene(const String &  modelName)
         mLotsOfModelsNodes.push_back(childNode);
         childNode->setPosition(mNumberOfModelsAdded * scaleFactor, 15,  i * scaleFactor);
         childNode->attachObject(entity);
-        MeshPtr modelMesh = MeshManager::getSingleton().getByName(modelName, ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
+        MeshPtr modelMesh = MeshManager::getSingleton().getByName(modelName, RGN_DEFAULT);
         Vector3 modelSize = modelMesh->getBounds().getSize();
         childNode->scale(1 / modelSize.x * scaleFactor, 
                          1 / modelSize.y * scaleFactor, 
@@ -781,14 +781,10 @@ void Sample_ShaderSystem::updateInstancedViewports(bool enabled)
         if (mInstancedViewportsEnable)
         {
             mCamera->setCullingFrustum(&mInfiniteFrustum);
-
-            // having problems with bb...
-            mDirectionalLightNode->detachObject(mBbsFlare);
         }
         else
         {
             mCamera->setCullingFrustum(NULL);
-            mDirectionalLightNode->attachObject(mBbsFlare);
         }
 
 
@@ -881,6 +877,8 @@ void Sample_ShaderSystem::applyShadowType(int menuIndex)
     // Integrated shadow PSSM with 3 splits.
     else if (menuIndex >= 1)
     {
+        auto casterMat = MaterialManager::getSingleton().getByName("PSSM/shadow_caster");
+        mSceneMgr->setShadowTextureCasterMaterial(casterMat);
         mSceneMgr->setShadowTechnique(SHADOWTYPE_TEXTURE_MODULATIVE_INTEGRATED);
         mSceneMgr->setShadowFarDistance(3000);
 
@@ -897,28 +895,43 @@ void Sample_ShaderSystem::applyShadowType(int menuIndex)
         mTrayMgr->removeWidgetFromTray(mDirLightCheckBox);
         mDirLightCheckBox->hide();
 
-        // Disable fog on the caster pass.
-        MaterialPtr passCaterMaterial = MaterialManager::getSingleton().getByName("PSSM/shadow_caster");
-        Pass* pssmCasterPass = passCaterMaterial->getTechnique(0)->getPass(0);
-        pssmCasterPass->setFog(true);
-
-        // Set up caster material - this is just a standard depth/shadow map caster
-        mSceneMgr->setShadowTextureCasterMaterial(passCaterMaterial);
-
         // shadow camera setup
-        PSSMShadowCameraSetup* pssmSetup = new PSSMShadowCameraSetup();
-        pssmSetup->calculateSplitPoints(3, mCamera->getNearClipDistance(), mSceneMgr->getShadowFarDistance());
-        pssmSetup->setSplitPadding(mCamera->getNearClipDistance()*2);
-        pssmSetup->setOptimalAdjustFactor(0, 2);
-        pssmSetup->setOptimalAdjustFactor(1, 1);
-        pssmSetup->setOptimalAdjustFactor(2, 0.5);
+        auto pssmSetup = PSSMShadowCameraSetup::create();
+        auto* pssm = static_cast<PSSMShadowCameraSetup*>(pssmSetup.get());
+        pssm->calculateSplitPoints(3, mCamera->getNearClipDistance(), mSceneMgr->getShadowFarDistance());
+        pssm->setSplitPadding(mCamera->getNearClipDistance()*2);
+        pssm->setOptimalAdjustFactor(0, 2);
+        pssm->setOptimalAdjustFactor(1, 1);
+        pssm->setOptimalAdjustFactor(2, 0.5);
 
-        mSceneMgr->setShadowCameraSetup(ShadowCameraSetupPtr(pssmSetup));
+        mSceneMgr->setShadowCameraSetup(pssmSetup);
 
     
         auto subRenderState = mShaderGenerator->createSubRenderState(SRS_SHADOW_MAPPING);
-        subRenderState->setParameter("split_points", pssmSetup->getSplitPoints());
-        subRenderState->setParameter("debug", menuIndex > 1);
+        subRenderState->setParameter("split_points", pssm->getSplitPoints());
+        subRenderState->setParameter("debug", menuIndex == 2);
+        subRenderState->setParameter("array_texture", menuIndex == 3);
+
+        if(menuIndex == 3)
+        {
+            mSceneMgr->setShadowTextureCount(1);
+            ShadowTextureConfig shadowTextureConfig;
+            shadowTextureConfig.format = PF_DEPTH16;
+            shadowTextureConfig.width = 512;
+            shadowTextureConfig.height = 512;
+            shadowTextureConfig.depth = 3;
+            shadowTextureConfig.type = TEX_TYPE_2D_ARRAY;
+            shadowTextureConfig.extraFlags = TU_TARGET_ALL_LAYERS;
+            mSceneMgr->setShadowTextureConfig(0, shadowTextureConfig);
+
+            auto vprtState= mShaderGenerator->createSubRenderState("SGX_InstancedViewports");
+            vprtState->setParameter("schemeName", Any(MSN_SHADOWCASTER));
+            vprtState->setParameter("layeredTarget", true);
+            vprtState->setParameter("viewportGrid", Vector2(3, 1));
+
+            auto casterRenderState = mShaderGenerator->getRenderState(MSN_SHADERGEN, *casterMat, 0);
+            casterRenderState->addTemplateSubRenderState(vprtState);
+        }
         schemRenderState->addTemplateSubRenderState(subRenderState);        
     }
 #endif
@@ -939,12 +952,20 @@ void Sample_ShaderSystem::testCapabilities( const RenderSystemCapabilities* caps
 //-----------------------------------------------------------------------
 void Sample_ShaderSystem::unloadResources()
 {
-    if (mTextureAtlasFactory != NULL)
+    mShaderGenerator->removeAllShaderBasedTechniques("PSSM/shadow_caster");
+
+    if (mTextureAtlasFactory)
     {
         mTextureAtlasFactory->destroyAllInstances();
-        mShaderGenerator->removeSubRenderStateFactory(mTextureAtlasFactory);
-        OGRE_DELETE mTextureAtlasFactory;
-        mTextureAtlasFactory = NULL;
+        mShaderGenerator->removeSubRenderStateFactory(mTextureAtlasFactory.get());
+        mTextureAtlasFactory.reset();
+    }
+
+    if (mInstancedViewportsFactory)
+    {
+        mInstancedViewportsFactory->destroyAllInstances();
+        mShaderGenerator->removeSubRenderStateFactory(mInstancedViewportsFactory.get());
+        mInstancedViewportsFactory.reset();
     }
 }
 
@@ -959,12 +980,9 @@ void Sample_ShaderSystem::pickTargetObject( const MouseButtonEvent &evt )
     mRayQuery->setRay(mouseRay);
 
     RaySceneQueryResult &result = mRayQuery->execute();
-    RaySceneQueryResult::iterator it = result.begin();
-    RaySceneQueryResult::iterator itEnd = result.end();
 
-    for (; it != itEnd; ++it)
+    for (auto& curEntry : result)
     {
-        RaySceneQueryResultEntry& curEntry = *it;
         
         if (mTargetObj != NULL)
         {
@@ -1000,10 +1018,8 @@ void Sample_ShaderSystem::updateTargetObjInfo()
         {
             Technique* shaderGeneratedTech = NULL;
 
-            for (unsigned int i=0; i < matMainEnt->getNumTechniques(); ++i)
+            for (auto* curTech : matMainEnt->getTechniques())
             {
-                Technique* curTech = matMainEnt->getTechnique(i);
-
                 if (curTech->getSchemeName() == MSN_SHADERGEN)
                 {
                     shaderGeneratedTech = curTech;
@@ -1091,49 +1107,48 @@ void Sample_ShaderSystem::destroyInstancedViewports()
     mShaderGenerator->invalidateScheme(Ogre::MSN_SHADERGEN);
     mShaderGenerator->validateScheme(Ogre::MSN_SHADERGEN);
 
-    destroyInstancedViewportsFactory();
-
-}
-//-----------------------------------------------------------------------
-void Sample_ShaderSystem::destroyInstancedViewportsFactory()
-{
-    if (mInstancedViewportsFactory != NULL)
+    for (int i = 0; i < 3; i++)
     {
-        mInstancedViewportsFactory->destroyAllInstances();
-        mShaderGenerator->removeSubRenderStateFactory(mInstancedViewportsFactory);
-        delete mInstancedViewportsFactory;
-        mInstancedViewportsFactory = NULL;
+        mSceneMgr->destroyCamera(StringUtil::format("InstancedCamera%d", i));
     }
 }
 //-----------------------------------------------------------------------
 
 void Sample_ShaderSystem::createInstancedViewports()
 {
-    if (mInstancedViewportsFactory == NULL)
+    if (Root::getSingletonPtr()->getRenderSystem()->getName().find("Direct3D9") != String::npos)
     {
-        mInstancedViewportsFactory = OGRE_NEW ShaderExInstancedViewportsFactory;    
-        mShaderGenerator->addSubRenderStateFactory(mInstancedViewportsFactory);
+        mSceneMgr->getManualObject("TextureAtlasObject")->getParentSceneNode()->setVisible(false);
+        mSceneMgr->setSkyBox(false, "");
     }
 
-    Ogre::Vector2 monitorCount(2.0, 2.0);
-    mInstancedViewportsSubRenderState = mShaderGenerator->createSubRenderState<RTShader::ShaderExInstancedViewports>();
-    Ogre::RTShader::ShaderExInstancedViewports* shaderExInstancedViewports 
-        = static_cast<Ogre::RTShader::ShaderExInstancedViewports*>(mInstancedViewportsSubRenderState);
-    shaderExInstancedViewports->setMonitorsCount(monitorCount);
+    std::vector<const Camera*> cameras = {mCamera};
+    for (int i = 0; i < 3; i++)
+    {
+        auto cam = mSceneMgr->createCamera(StringUtil::format("InstancedCamera%d", i));
+        auto node = mCamera->getParentSceneNode()->createChildSceneNode();
+        node->yaw(Degree(i * 90 - 45));
+        node->attachObject(cam);
+        cameras.push_back(cam);
+    }
+
+    mSceneMgr->setVPRTCameras(cameras);
+
+    mInstancedViewportsSubRenderState = mShaderGenerator->createSubRenderState("SGX_InstancedViewports");
+    mInstancedViewportsSubRenderState->setParameter("viewportGrid", Vector2(2, 2));
     Ogre::RTShader::RenderState* renderState = mShaderGenerator->getRenderState(Ogre::MSN_SHADERGEN);
     renderState->addTemplateSubRenderState(mInstancedViewportsSubRenderState);
 
     // Invalidate the scheme in order to re-generate all shaders based technique related to this scheme.
     mShaderGenerator->invalidateScheme(Ogre::MSN_SHADERGEN);
-    mShaderGenerator->validateScheme(Ogre::MSN_SHADERGEN);
 }
 
 void Sample_ShaderSystem::createMaterialForTexture( const String & texName, bool isTextureAtlasTexture )
 {
     MaterialManager * matMgr = MaterialManager::getSingletonPtr();
-    if ( !matMgr->resourceExists(texName, ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME) )
+    if ( !matMgr->resourceExists(texName, RGN_DEFAULT) )
     {
-        MaterialPtr newMat = matMgr->create(texName, ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
+        MaterialPtr newMat = matMgr->create(texName, RGN_DEFAULT);
         newMat->getTechnique(0)->getPass(0)->setLightingEnabled(false);
         TextureUnitState* pState = newMat->getTechnique(0)->getPass(0)->createTextureUnitState(texName);
         if(isTextureAtlasTexture) 
@@ -1149,7 +1164,7 @@ ManualObject* Sample_ShaderSystem::createTextureAtlasObject()
 {
     TextureAtlasSamplerFactory * textureAtlasSamplerFactory = 
         static_cast<TextureAtlasSamplerFactory *>(mShaderGenerator->getSubRenderStateFactory(TextureAtlasSampler::Type));
-    TextureAtlasTablePtr textureAtlasTable(new TextureAtlasTable);
+    auto textureAtlasTable = std::make_shared<TextureAtlasTable>();
 
     DataStreamPtr taiFile = Ogre::ResourceGroupManager::getSingleton().openResource("TextureAtlasSampleWrap.tai");
 

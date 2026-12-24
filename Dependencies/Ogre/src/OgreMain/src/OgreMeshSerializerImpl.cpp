@@ -25,6 +25,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 -----------------------------------------------------------------------------
 */
+#include "OgrePlatform.h"
 #include "OgreStableHeaders.h"
 
 #include "OgreMeshSerializerImpl.h"
@@ -44,11 +45,100 @@ namespace Ogre {
 
     /// stream overhead = ID + size
     const long MSTREAM_OVERHEAD_SIZE = sizeof(uint16) + sizeof(uint32);
+
+    static bool checkChunkRemainingSize(size_t chunkSize, size_t itemCount,
+        size_t itemSize)
+    {
+        if (itemCount == 0)
+            return true;
+
+        if (chunkSize <= MSTREAM_OVERHEAD_SIZE || itemSize == 0)
+            return false;
+
+        size_t remaining = chunkSize - MSTREAM_OVERHEAD_SIZE;
+        return remaining / itemSize >= itemCount;
+    }
+
+    /** Legacy (v1.8) exporters wrote bogus LOD chunk lengths, so check the LOD count
+    against what is left in the stream instead of the declared chunk length. */
+    static bool checkLegacyLodCount(const DataStreamPtr& stream, size_t numLods)
+    {
+        if (numLods <= 1)
+            return true;
+        size_t pos = stream->tell(), size = stream->size();
+        size_t remaining = pos < size ? size - pos : 0;
+        return remaining / (MSTREAM_OVERHEAD_SIZE + sizeof(float)) >= numLods - 1;
+    }
+
+#if !OGRE_NO_MESHLOD
+    /// The part of a generated LOD index buffer that is exported
+    struct LodIndexBlock
+    {
+        unsigned int bufferIndex; ///< LOD number whose block is shared, or -1 if the LOD writes its own
+        size_t start;             ///< first index of the block in the buffer
+        size_t count;             ///< number of indices in the block
+    };
+
+    /** Generated LODs may share one index buffer, because the LOD generator compressed them or
+        because the buffer is shared with other meshes. Overlapping or adjacent ranges of the same
+        buffer form one block that is written by the lowest LOD and referenced by the others;
+        disjoint ranges get their own block, so that unrelated indices are never exported.
+    */
+    static LodIndexBlock getLodIndexBlock(const SubMesh* submesh, unsigned short lodNum)
+    {
+        const IndexData* indexData = submesh->mLodFaceList[lodNum - 1];
+        const HardwareIndexBufferSharedPtr& ibuf = indexData->indexBuffer;
+
+        if (indexData->indexCount == 0)
+        {
+            // nothing is drawn, share any previous buffer or write the whole one
+            unsigned int bufferIndex = -1;
+            for (ushort i = 1; i < lodNum; i++)
+            {
+                const IndexData* prevIndexData = submesh->mLodFaceList[i - 1];
+                if (prevIndexData->indexCount != 0 && prevIndexData->indexBuffer == ibuf)
+                    bufferIndex = i;
+            }
+            return {bufferIndex, 0, ibuf ? ibuf->getNumIndexes() : 0};
+        }
+
+        size_t begin = indexData->indexStart;
+        size_t end = begin + indexData->indexCount;
+        unsigned short owner = lodNum;
+        bool grown = true;
+        while (grown)
+        {
+            grown = false;
+            for (size_t i = 1; i <= submesh->mLodFaceList.size(); ++i)
+            {
+                const IndexData* other = submesh->mLodFaceList[i - 1];
+                if (!other || other->indexCount == 0 || other->indexBuffer != ibuf)
+                    continue;
+
+                size_t otherBegin = other->indexStart;
+                size_t otherEnd = otherBegin + other->indexCount;
+                if (otherBegin > end || otherEnd < begin)
+                    continue;
+
+                owner = std::min(owner, static_cast<unsigned short>(i));
+                if (otherBegin < begin || otherEnd > end)
+                {
+                    begin = std::min(begin, otherBegin);
+                    end = std::max(end, otherEnd);
+                    grown = true;
+                }
+            }
+        }
+
+        return {owner == lodNum ? (unsigned int)-1 : owner, begin, end - begin};
+    }
+#endif
     //---------------------------------------------------------------------
     MeshSerializerImpl::MeshSerializerImpl()
     {
         // Version number
         mVersion = "[MeshSerializer_v1.100]";
+        exportedLodCount = 0;
     }
     //---------------------------------------------------------------------
     MeshSerializerImpl::~MeshSerializerImpl()
@@ -253,7 +343,10 @@ namespace Ogre {
         {
             // unsigned short* faceVertexIndices ((indexCount)
             HardwareIndexBufferSharedPtr ibuf = s->indexData->indexBuffer;
-            HardwareBufferLockGuard ibufLock(ibuf, HardwareBuffer::HBL_READ_ONLY);
+            HardwareBufferLockGuard ibufLock(ibuf,
+                                             s->indexData->indexStart * ibuf->getIndexSize(),
+                                             s->indexData->indexCount * ibuf->getIndexSize(),
+                                             HardwareBuffer::HBL_READ_ONLY);
             if (idx32bit)
             {
                 unsigned int* pIdx32 = static_cast<unsigned int*>(ibufLock.pData);
@@ -411,7 +504,9 @@ namespace Ogre {
             // Data
             size = MSTREAM_OVERHEAD_SIZE + vbufSizeInBytes;
             writeChunkHeader(M_GEOMETRY_VERTEX_BUFFER_DATA, size);
-            HardwareBufferLockGuard vbufLock(vbuf, HardwareBuffer::HBL_READ_ONLY);
+            HardwareBufferLockGuard vbufLock(vbuf,
+                                             vertexData->vertexStart * vbuf->getVertexSize(),
+                                             vbufSizeInBytes, HardwareBuffer::HBL_READ_ONLY);
 
             if (mFlipEndian)
             {
@@ -463,10 +558,7 @@ namespace Ogre {
         size += sizeof(bool);
 
         // Geometry
-        if (pMesh->sharedVertexData)
-        {
-            size += calcGeometrySize(pMesh->sharedVertexData);
-        }
+        size += calcGeometrySize(pMesh->sharedVertexData);
 
         // Submeshes
         for (auto *s : pMesh->getSubMeshes())
@@ -558,6 +650,9 @@ namespace Ogre {
     //---------------------------------------------------------------------
     size_t MeshSerializerImpl::calcGeometrySize(const VertexData* vertexData)
     {
+        if (!vertexData)
+            return 0;
+
         const VertexDeclaration::VertexElementList& elemList =
             vertexData->vertexDeclaration->getElements();
         const VertexBufferBinding::VertexBufferBindingMap& bindings =
@@ -589,6 +684,8 @@ namespace Ogre {
 
         unsigned int vertexCount = 0;
         readInts(stream, &vertexCount, 1);
+        if (!checkChunkRemainingSize(mCurrentstreamLen, vertexCount, 1))
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Vertex count exceeds remaining chunk data");
         dest->vertexCount = vertexCount;
         // Find optional geometry streams
         if (!stream->eof())
@@ -624,6 +721,19 @@ namespace Ogre {
 
         // Perform any necessary colour conversions from ARGB to ABGR (UBYTE4)
         dest->convertPackedColour(_DETAIL_SWAP_RB, VET_UBYTE4_NORM);
+
+        auto rs = Root::getSingletonPtr() ? Root::getSingleton().getRenderSystem() : NULL;
+        if(!rs || rs->getCapabilities()->hasCapability(RSC_VERTEX_FORMAT_16X3))
+            return;
+
+        for(auto& elem : dest->vertexDeclaration->getElements())
+        {
+            if (elem.getType() == VET_HALF3 || elem.getType() == VET_SHORT3 || elem.getType() == VET_USHORT3)
+            {
+                auto dstType = VertexElement::multiplyTypeCount(VertexElement::getBaseType(elem.getType()), 4);
+                dest->convertVertexElement(elem.getSemantic(), dstType, elem.getIndex());
+            }
+        }
     }
     //---------------------------------------------------------------------
     void MeshSerializerImpl::readGeometryVertexDeclaration(const DataStreamPtr& stream,
@@ -681,6 +791,9 @@ namespace Ogre {
         // unsigned short index;    // index of the semantic
         readShorts(stream, &index, 1);
 
+        if (dest->vertexBufferBinding->isBufferBound(source))
+            OGRE_EXCEPT(Exception::ERR_INVALID_STATE, "Cannot add vertex element after reading buffer");
+
         dest->vertexDeclaration->addElement(source, offset, vType, vSemantic, index);
 
         if (vType == _DETAIL_SWAP_RB)
@@ -700,6 +813,8 @@ namespace Ogre {
         readShorts(stream, &bindIndex, 1);
         // unsigned short vertexSize;   // Per-vertex size, must agree with declaration at this index
         readShorts(stream, &vertexSize, 1);
+        if (dest->vertexBufferBinding->isBufferBound(bindIndex))
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Duplicate vertex buffer binding");
         pushInnerChunk(stream);
         {
         // Check for vertex data header
@@ -710,14 +825,21 @@ namespace Ogre {
             OGRE_EXCEPT(Exception::ERR_ITEM_NOT_FOUND, "Can't find vertex buffer data area",
                 "MeshSerializerImpl::readGeometryVertexBuffer");
         }
-        // Check that vertex size agrees
-        if (dest->vertexDeclaration->getVertexSize(bindIndex) != vertexSize)
+        size_t declaredVertexSize = dest->vertexDeclaration->getVertexSize(bindIndex);
+        if (declaredVertexSize == 0)
         {
-            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Buffer vertex size does not agree with vertex declaration",
-                "MeshSerializerImpl::readGeometryVertexBuffer");
+            OGRE_EXCEPT(Exception::ERR_ITEM_NOT_FOUND, "Missing vertex declaration for buffer bind index");
+        }
+        // Check that vertex size agrees
+        if (declaredVertexSize != vertexSize)
+        {
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Buffer vertex size does not agree with vertex declaration");
         }
 
         // Create / populate vertex buffer
+        size_t vbufBytes = dest->vertexCount * (size_t)vertexSize;
+        if (!checkChunkRemainingSize(mCurrentstreamLen, vbufBytes, 1))
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Vertex buffer size exceeds remaining chunk data");
         HardwareVertexBufferSharedPtr vbuf;
         vbuf = pMesh->getHardwareBufferManager()->createVertexBuffer(
             vertexSize,
@@ -725,14 +847,21 @@ namespace Ogre {
             pMesh->mVertexBufferUsage,
             pMesh->mVertexBufferShadowBuffer);
         HardwareBufferLockGuard vbufLock(vbuf, HardwareBuffer::HBL_DISCARD);
-        stream->read(vbufLock.pData, dest->vertexCount * vertexSize);
+        stream->read(vbufLock.pData, vbufBytes);
+
+        auto elems = dest->vertexDeclaration->findElementsBySource(bindIndex);
+        // validate vertex element declarations
+        for (auto& elem : elems)
+        {
+            if (elem.getSize() == 0)
+                    OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Invalid vertex element type");
+            if (elem.getOffset() + elem.getSize() > vertexSize)
+                    OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR,
+                                "Vertex element offset + size exceeds vertex buffer stride");
+        }
 
         // endian conversion for OSX
-        flipFromLittleEndian(
-            vbufLock.pData,
-            dest->vertexCount,
-            vertexSize,
-            dest->vertexDeclaration->findElementsBySource(bindIndex));
+        flipFromLittleEndian(vbufLock.pData, dest->vertexCount, vertexSize, elems);
 
         // Set binding
         dest->vertexBufferBinding->setBinding(bindIndex, vbuf);
@@ -822,7 +951,7 @@ namespace Ogre {
                     try {
                         readGeometry(stream, pMesh, pMesh->sharedVertexData);
                     }
-                    catch (ItemIdentityException&)
+                    catch (Exception&)
                     {
                         // duff geometry data entry with 0 vertices
                         pMesh->resetVertexData();
@@ -911,6 +1040,8 @@ namespace Ogre {
         readBools(stream, &idx32bit, 1);
         if (indexCount > 0)
         {
+            if (!checkChunkRemainingSize(mCurrentstreamLen, indexCount, idx32bit ? sizeof(unsigned int) : sizeof(unsigned short)))
+                OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Index buffer size exceeds chunk size");
             if (idx32bit)
             {
                 ibuf = pMesh->getHardwareBufferManager()->createIndexBuffer(
@@ -1148,21 +1279,17 @@ namespace Ogre {
     void MeshSerializerImpl::writeLodUsageGeneratedSubmesh( const SubMesh* submesh, unsigned short lodNum )
     {
         const IndexData* indexData = submesh->mLodFaceList[lodNum-1];
+        OgreAssert(indexData, "Generated LOD is missing IndexData");
+
         HardwareIndexBufferSharedPtr ibuf = indexData->indexBuffer;
         assert(ibuf);
-        unsigned int bufferIndex = -1;
-        for(ushort i = 1; i < lodNum; i++){
-            // it will check any previous Lod levels for the same buffer.
-            // This will allow to use merged/shared/compressed buffers.
-            const IndexData* prevIndexData = submesh->mLodFaceList[i-1];
-            if(prevIndexData->indexCount != 0 && prevIndexData->indexBuffer == indexData->indexBuffer){
-                bufferIndex = i;
-            }
-        }
+        // previous Lod levels may share the buffer (merged/shared/compressed buffers)
+        LodIndexBlock block = getLodIndexBlock(submesh, lodNum);
+        unsigned int bufferIndex = block.bufferIndex;
 
         unsigned int indexCount = static_cast<unsigned int>(indexData->indexCount);
         writeInts(&indexCount, 1);
-        unsigned int indexStart = static_cast<unsigned int>(indexData->indexStart);
+        unsigned int indexStart = static_cast<unsigned int>(indexData->indexStart - block.start);
         writeInts(&indexStart, 1);
         writeInts(&bufferIndex, 1);
 
@@ -1170,21 +1297,17 @@ namespace Ogre {
             bool is32BitIndices = (ibuf->getType() == HardwareIndexBuffer::IT_32BIT);
             writeBools(&is32BitIndices, 1);
 
-            unsigned int bufIndexCount = static_cast<unsigned int>(ibuf->getNumIndexes());
+            unsigned int bufIndexCount = static_cast<unsigned int>(block.count);
             writeInts(&bufIndexCount, 1);
 
             if (bufIndexCount > 0)
             {
+                HardwareBufferLockGuard ibufLock(ibuf, block.start * ibuf->getIndexSize(),
+                                                 block.count * ibuf->getIndexSize(), HardwareBuffer::HBL_READ_ONLY);
                 if (is32BitIndices)
-                {
-                    HardwareBufferLockGuard ibufLock(ibuf, HardwareBuffer::HBL_READ_ONLY);
                     writeInts(static_cast<unsigned int*>(ibufLock.pData), bufIndexCount);
-                }
                 else
-                {
-                    HardwareBufferLockGuard ibufLock(ibuf, HardwareBuffer::HBL_READ_ONLY);
                     writeShorts(static_cast<unsigned short*>(ibufLock.pData), bufIndexCount);
-                }
             }
         }
     }
@@ -1247,17 +1370,13 @@ namespace Ogre {
         size_t size = 0;
         
         const IndexData* indexData = submesh->mLodFaceList[lodNum-1];
+        OgreAssert(indexData, "Generated LOD is missing IndexData");
+
         HardwareIndexBufferSharedPtr ibuf = indexData->indexBuffer;
         assert(ibuf);
-        unsigned int bufferIndex = -1;
-        for(ushort i = 1; i < lodNum; i++){
-            // it will check any previous Lod levels for the same buffer.
-            // This will allow to use merged/shared/compressed buffers.
-            const IndexData* prevIndexData = submesh->mLodFaceList[i-1];
-            if(prevIndexData->indexCount != 0 && prevIndexData->indexBuffer == indexData->indexBuffer){
-                bufferIndex = i;
-            }
-        }
+        // previous Lod levels may share the buffer (merged/shared/compressed buffers)
+        LodIndexBlock block = getLodIndexBlock(submesh, lodNum);
+        unsigned int bufferIndex = block.bufferIndex;
         
         size += sizeof(unsigned int); // unsigned int indexData->indexCount;
         size += sizeof(unsigned int); // unsigned int indexData->indexStart;
@@ -1265,7 +1384,7 @@ namespace Ogre {
         if(bufferIndex == (unsigned int)-1) {
             size += sizeof(bool); // bool indexes32Bit
             size += sizeof(unsigned int); // unsigned int ibuf->getNumIndexes()
-            size += !ibuf ? 0 : static_cast<unsigned long>(ibuf->getIndexSize() * ibuf->getNumIndexes()); // faces
+            size += !ibuf ? 0 : static_cast<unsigned long>(ibuf->getIndexSize() * block.count); // faces
         }
         return size;
     }
@@ -1319,6 +1438,8 @@ namespace Ogre {
         String strategyName = readString(stream);
         uint16 numLods;
         readShorts(stream, &numLods, 1);
+        if (!checkChunkRemainingSize(mCurrentstreamLen, numLods > 0 ? numLods - 1 : 0, MSTREAM_OVERHEAD_SIZE + sizeof(float)))
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "LOD level count exceeds chunk size");
         pushInnerChunk(stream);
         for (int lodID = 1; lodID < numLods; lodID++){
             unsigned short streamID = readChunk(stream);
@@ -1377,16 +1498,20 @@ namespace Ogre {
         pMesh->setLodStrategy(strategy);
 
         // unsigned short numLevels;
-        readShorts(stream, &(pMesh->mNumLods), 1);
-        pMesh->mMeshLodUsageList.resize(pMesh->mNumLods);
-        for (auto *s : pMesh->getSubMeshes())
-        {
-            assert(s->mLodFaceList.empty());
-            s->mLodFaceList.resize(pMesh->mNumLods-1);
-        }
+        uint16 numLods;
+        readShorts(stream, &numLods, 1);
+        numLods = std::max<ushort>(numLods, 1);
+
+        if (!checkChunkRemainingSize(mCurrentstreamLen, numLods - 1, MSTREAM_OVERHEAD_SIZE + sizeof(float)))
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "LOD level count exceeds chunk size");
+
+        if(pMesh->getNumLodLevels() > 1)
+            OGRE_EXCEPT(Exception::ERR_INVALID_STATE, "LOD levels already exist in mesh");
+
+        pMesh->_setLodInfo(numLods);
         pushInnerChunk(stream);
         // lodID=0 is the original mesh. We need to skip it.
-        for(int lodID = 1; lodID < pMesh->mNumLods; lodID++){
+        for(int lodID = 1; lodID < pMesh->getNumLodLevels(); lodID++){
             // Read depth
             MeshLodUsage& usage = pMesh->mMeshLodUsageList[lodID];
             unsigned short streamID = readChunk(stream);
@@ -1446,9 +1571,12 @@ namespace Ogre {
             unsigned int bufferIndex;
             readInts(stream, &bufferIndex, 1);
             if(bufferIndex != (unsigned int)-1) {
+                if (bufferIndex - 1 >= (unsigned int)lodNum - 1)
+                    OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Invalid LOD buffer index in mesh LOD data");
                 // copy buffer pointer
-                indexData->indexBuffer = s->mLodFaceList[bufferIndex - 1]->indexBuffer;
-                assert(indexData->indexBuffer);
+                indexData->indexBuffer = s->mLodFaceList.at(bufferIndex - 1)->indexBuffer;
+                if (!indexData->indexBuffer)
+                    OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Referenced LOD index buffer is null");
             } else {
                 // generate buffers
 
@@ -1458,6 +1586,9 @@ namespace Ogre {
                 
                 unsigned int buffIndexCount;
                 readInts(stream, &buffIndexCount, 1);
+
+                if (!checkChunkRemainingSize(mCurrentstreamLen, buffIndexCount, idx32Bit ? 4 : 2))
+                    OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "LOD index data exceeds chunk size");
 
                 indexData->indexBuffer = pMesh->getHardwareBufferManager()->createIndexBuffer(
                     idx32Bit ? HardwareIndexBuffer::IT_32BIT : HardwareIndexBuffer::IT_16BIT,
@@ -1728,6 +1859,8 @@ namespace Ogre {
     //---------------------------------------------------------------------
     void MeshSerializerImpl::readEdgeList(const DataStreamPtr& stream, Mesh* pMesh)
     {
+        pMesh->mEdgeListsBuilt = true; // set this early, so any partial data is freed
+
         if (!stream->eof())
         {
             pushInnerChunk(stream);
@@ -1754,15 +1887,20 @@ namespace Ogre {
 #else
                 if (!isManual) {
 #endif
-                    MeshLodUsage& usage = pMesh->mMeshLodUsageList[lodIndex];
+                    MeshLodUsage& usage = pMesh->mMeshLodUsageList.at(lodIndex);
+                    if(!usage.manualName.empty())
+                        OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "LOD is marked as non-manual, but has a manual mesh name");
 
-                    usage.edgeData = OGRE_NEW EdgeData();
+                    if (usage.edgeData)
+                        OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Duplicate edge data for LOD");
+
+                    auto edgeData = std::make_unique<EdgeData>(); // in case of exception, will be deleted automatically
 
                     // Read detail information of the edge list
-                    readEdgeListLodInfo(stream, usage.edgeData);
+                    readEdgeListLodInfo(stream, edgeData.get());
 
                     // Postprocessing edge groups
-                    for (auto& edgeGroup : usage.edgeData->edgeGroups)
+                    for (auto& edgeGroup : edgeData->edgeGroups)
                     {
                         // Populate edgeGroup.vertexData pointers
                         // If there is shared vertex data, vertexSet 0 is that,
@@ -1775,16 +1913,16 @@ namespace Ogre {
                             }
                             else
                             {
-                                edgeGroup.vertexData = pMesh->getSubMesh(
-                                    (unsigned short)edgeGroup.vertexSet-1)->vertexData;
+                                edgeGroup.vertexData = pMesh->getSubMeshes().at(edgeGroup.vertexSet - 1)->vertexData;
                             }
                         }
                         else
                         {
-                            edgeGroup.vertexData = pMesh->getSubMesh(
-                                (unsigned short)edgeGroup.vertexSet)->vertexData;
+                            edgeGroup.vertexData = pMesh->getSubMeshes().at(edgeGroup.vertexSet)->vertexData;
                         }
                     }
+
+                    usage.edgeData = edgeData.release();
                 }
 
                 if (!stream->eof())
@@ -1800,8 +1938,6 @@ namespace Ogre {
             }
             popInnerChunk(stream);
         }
-
-        pMesh->mEdgeListsBuilt = true;
     }
     //---------------------------------------------------------------------
     void MeshSerializerImpl::readEdgeListLodInfo(const DataStreamPtr& stream,
@@ -1845,6 +1981,9 @@ namespace Ogre {
         // unsigned long numTriangles
         uint32 numTriangles;
         readInts(stream, &numTriangles, 1);
+        if(!checkChunkRemainingSize(mCurrentstreamLen, numTriangles, sizeof(EdgeData::Triangle) + sizeof(Vector4f)))
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Edge list triangle data exceeds chunk size");
+
         // Allocate correct amount of memory
         edgeData->triangles.resize(numTriangles);
         edgeData->triangleFaceNormals.resize(numTriangles);
@@ -1852,6 +1991,9 @@ namespace Ogre {
         // unsigned long numEdgeGroups
         uint32 numEdgeGroups;
         readInts(stream, &numEdgeGroups, 1);
+        if(!checkChunkRemainingSize(mCurrentstreamLen, numEdgeGroups, sizeof(uint32) * 4))
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Edge list group data exceeds chunk size");
+
         // Allocate correct amount of memory
         edgeData->edgeGroups.resize(numEdgeGroups);
         // Triangle* triangleList
@@ -1904,6 +2046,9 @@ namespace Ogre {
             // unsigned long numEdges
             uint32 numEdges;
             readInts(stream, &numEdges, 1);
+            if(!checkChunkRemainingSize(mCurrentstreamLen, numEdges, sizeof(uint32) * 6 + sizeof(bool)))
+                OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Edge list edge data exceeds chunk size");
+
             edgeGroup.edges.resize(numEdges);
             // Edge* edgeList
             for (uint32 e = 0; e < numEdges; ++e)
@@ -1990,6 +2135,7 @@ namespace Ogre {
         size_t size = MSTREAM_OVERHEAD_SIZE;
         // float time
         size += sizeof(float);
+        size += sizeof(char); // bool includesNormals
         // float x,y,z[,nx,ny,nz]
         bool includesNormals = kf->getVertexBuffer()->getVertexSize() > (sizeof(float) * 3);
         size += sizeof(float) * (includesNormals ? 6 : 3) * vertexCount;
@@ -2438,8 +2584,13 @@ namespace Ogre {
         uint16 target;
         readShorts(stream, &target, 1);
 
-        VertexAnimationTrack* track = anim->createVertexTrack(target,
-            pMesh->getVertexDataByTrackHandle(target), animType);
+        if (target > pMesh->getNumSubMeshes())
+            OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, "Invalid target for vertex animation track");
+
+        VertexData* vdata = pMesh->getVertexDataByTrackHandle(target);
+        if (!vdata)
+            OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, "Animation track references target with no vertex data");
+        VertexAnimationTrack* track = anim->createVertexTrack(target, vdata, animType);
 
         // keyframes
         if (!stream->eof())
@@ -2550,12 +2701,16 @@ namespace Ogre {
         unsigned short idx;
         readShorts(stream, &idx, 1);
         
-        SubMesh *sm = pMesh->getSubMesh (idx);
-        
-        int n_floats = (mCurrentstreamLen - MSTREAM_OVERHEAD_SIZE -
-                        sizeof (unsigned short)) / sizeof (float);
-        
-        assert ((n_floats % 3) == 0);
+        SubMesh *sm = pMesh->getSubMeshes().at(idx);
+
+        const size_t minChunkSize = MSTREAM_OVERHEAD_SIZE + sizeof(unsigned short);
+        if (mCurrentstreamLen <= minChunkSize)
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Extremes chunk too small");
+
+        size_t n_floats = (mCurrentstreamLen - minChunkSize) / sizeof(float);
+
+        if (n_floats == 0 || n_floats % 3 != 0)
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Invalid extremes data size");
         
         sm->extremityPoints.resize(n_floats / 3);
 
@@ -2577,6 +2732,9 @@ namespace Ogre {
     {
         // Version number
         mVersion = "[MeshSerializer_v1.8]";
+        // v1.8 and older had broken chunk size bookkeeping (see readMeshLodLevel) and several
+        // third party exporters wrote incorrect sizes, too. tolerate them on reading.
+        mReportChunkErrors = false;
     }
     //---------------------------------------------------------------------
     MeshSerializerImpl_v1_8::~MeshSerializerImpl_v1_8()
@@ -2666,6 +2824,8 @@ namespace Ogre {
     size_t MeshSerializerImpl_v1_8::calcLodUsageGeneratedSubmeshSize(const SubMesh* submesh, unsigned short lodNum)
     {
         const IndexData* indexData = submesh->mLodFaceList[lodNum - 1];
+        OgreAssert(indexData, "Generated LOD is missing IndexData");
+
         const HardwareIndexBufferSharedPtr& ibuf = indexData->indexBuffer;
 
         size_t size = MSTREAM_OVERHEAD_SIZE; // M_MESH_LOD_GENERATED
@@ -2767,6 +2927,7 @@ namespace Ogre {
     void MeshSerializerImpl_v1_8::writeLodUsageGeneratedSubmesh(const SubMesh* submesh, unsigned short lodNum)
     {
         const IndexData* indexData = submesh->mLodFaceList[lodNum - 1];
+        OgreAssert(indexData, "Generated LOD is missing IndexData");
         HardwareIndexBufferSharedPtr ibuf = indexData->indexBuffer;
         assert(ibuf);
 
@@ -2821,9 +2982,13 @@ namespace Ogre {
                 sm->mLodFaceList[lodNum - 1] = indexData;
                 unsigned int numIndexes;
                 readInts(stream, &numIndexes, 1);
-                indexData->indexCount = static_cast<size_t>(numIndexes);
                 bool idx32Bit;
                 readBools(stream, &idx32Bit, 1);
+
+                if (!checkChunkRemainingSize(mCurrentstreamLen, numIndexes, idx32Bit ? 4 : 2))
+                    OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "LOD index data exceeds chunk size");
+
+                indexData->indexCount = numIndexes;
 
                 if (idx32Bit)
                 {
@@ -2882,6 +3047,8 @@ namespace Ogre {
         String strategyName = readString(stream);
         uint16 numLods;
         readShorts(stream, &numLods, 1);
+        if (!checkLegacyLodCount(stream, numLods))
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "LOD level count exceeds chunk size");
         bool manual;
         readBools(stream, &manual, 1); // missing in v1_9
         pushInnerChunk(stream);
@@ -2947,9 +3114,21 @@ namespace Ogre {
             pMesh->setLodStrategy(strategy);
 
         // unsigned short numLevels;
-        readShorts(stream, &(pMesh->mNumLods), 1);
-        // bool manual;  (true for manual alternate meshes, false for generated)
-        readBools(stream, &(pMesh->mHasManualLodLevel), 1);
+        uint16 numLods;
+        readShorts(stream, &numLods, 1);
+        numLods = std::max<ushort>(numLods, 1);
+
+        if (!checkLegacyLodCount(stream, numLods))
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "LOD level count exceeds chunk size");
+
+        if(pMesh->getNumLodLevels() > 1)
+            OGRE_EXCEPT(Exception::ERR_INVALID_STATE, "LOD levels already exist in mesh");
+
+        pMesh->mMeshLodUsageList.resize(numLods);
+
+        bool manual; // true for manual alternate meshes, false for generated
+        readBools(stream, &manual, 1);
+        pMesh->mHasManualLodLevel = manual;
 
         // Preallocate submesh lod face data if not manual
         if (!pMesh->hasManualLodLevel())
@@ -2959,13 +3138,13 @@ namespace Ogre {
             {
                 SubMesh* sm = pMesh->getSubMesh(i);
                 assert(sm->mLodFaceList.empty());
-                sm->mLodFaceList.resize(pMesh->mNumLods - 1);
+                sm->mLodFaceList.resize(numLods - 1);
             }
         }
 
         pushInnerChunk(stream);
         // Loop from 1 rather than 0 (full detail index is not in file)
-        for (i = 1; i < pMesh->mNumLods; ++i)
+        for (i = 1; i < numLods; ++i)
         {
             streamID = readChunk(stream);
             if (streamID != M_MESH_LOD_USAGE)
@@ -2975,13 +3154,8 @@ namespace Ogre {
                     "MeshSerializerImpl::readMeshLodInfo");
             }
             // Read depth
-            MeshLodUsage usage;
+            MeshLodUsage& usage = pMesh->mMeshLodUsageList[i];
             readFloats(stream, &(usage.userValue), 1);
-
-            // Set default values
-            usage.manualName = "";
-            usage.manualMesh.reset();
-            usage.edgeData = NULL;
 
             if (pMesh->hasManualLodLevel())
             {
@@ -2992,9 +3166,6 @@ namespace Ogre {
                 readMeshLodUsageGenerated(stream, pMesh, i, usage);
             }
             usage.edgeData = NULL;
-
-            // Save usage
-            pMesh->mMeshLodUsageList.push_back(usage);
         }
         popInnerChunk(stream);
 #endif
@@ -3273,6 +3444,8 @@ namespace Ogre {
         // String strategyName = readString(stream); // missing in v1_4
         uint16 numLods;
         readShorts(stream, &numLods, 1);
+        if (!checkChunkRemainingSize(mCurrentstreamLen, numLods > 0 ? numLods - 1 : 0, MSTREAM_OVERHEAD_SIZE + sizeof(float)))
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "LOD level count exceeds chunk size");
         bool manual;
         readBools(stream, &manual, 1); // missing in v1_9
         pushInnerChunk(stream);
@@ -3335,7 +3508,14 @@ namespace Ogre {
         pMesh->setLodStrategy(strategy);
 
         // unsigned short numLevels;
-        readShorts(stream, &(pMesh->mNumLods), 1);
+        uint16 numLods;
+        readShorts(stream, &numLods, 1);
+        numLods = std::max<ushort>(numLods, 1);
+
+        if (!checkChunkRemainingSize(mCurrentstreamLen, numLods - 1, MSTREAM_OVERHEAD_SIZE + sizeof(float)))
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "LOD level count exceeds chunk size");
+
+        pMesh->mMeshLodUsageList.resize(numLods);
         bool manual; // true for manual alternate meshes, false for generated
         readBools(stream, &manual, 1);
 
@@ -3347,12 +3527,12 @@ namespace Ogre {
             for (auto *s : pMesh->getSubMeshes())
             {
                 assert(s->mLodFaceList.empty());
-                s->mLodFaceList.resize(pMesh->mNumLods - 1);
+                s->mLodFaceList.resize(numLods - 1);
             }
         }
         pushInnerChunk(stream);
         // Loop from 1 rather than 0 (full detail index is not in file)
-        for (i = 1; i < pMesh->mNumLods; ++i)
+        for (i = 1; i < numLods; ++i)
         {
             streamID = readChunk(stream);
             if (streamID != M_MESH_LOD_USAGE)
@@ -3362,14 +3542,9 @@ namespace Ogre {
                     "MeshSerializerImpl::readMeshLodInfo");
             }
             // Read depth
-            MeshLodUsage usage;
+            MeshLodUsage& usage = pMesh->mMeshLodUsageList[i];
             readFloats(stream, &(usage.value), 1);
             usage.userValue = Math::Sqrt(usage.value);
-
-            // Set default values
-            usage.manualName = "";
-            usage.manualMesh.reset();
-            usage.edgeData = NULL;
 
             if (manual)
             {
@@ -3380,9 +3555,6 @@ namespace Ogre {
                 readMeshLodUsageGenerated(stream, pMesh, i, usage);
             }
             usage.edgeData = NULL;
-
-            // Save usage
-            pMesh->mMeshLodUsageList.push_back(usage);
         }
         popInnerChunk(stream);
 #endif
@@ -3841,6 +4013,8 @@ namespace Ogre {
 
         unsigned int vertexCount = 0;
         readInts(stream, &vertexCount, 1);
+        if (!checkChunkRemainingSize(mCurrentstreamLen, vertexCount, sizeof(float) * 3)) // At least positions
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Vertex count exceeds remaining chunk data");
         dest->vertexCount = vertexCount;
 
         // Vertex buffers
@@ -3908,6 +4082,8 @@ namespace Ogre {
         HardwareVertexBufferSharedPtr vbuf;
         // float* pNormals (x, y, z order x numVertices)
         dest->vertexDeclaration->addElement(bindIdx, 0, VET_FLOAT3, VES_NORMAL);
+        if (!checkChunkRemainingSize(mCurrentstreamLen, dest->vertexCount, sizeof(float) * 3))
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Vertex buffer size exceeds remaining chunk data");
         vbuf = pMesh->getHardwareBufferManager()->createVertexBuffer(
             dest->vertexDeclaration->getVertexSize(bindIdx),
             dest->vertexCount,
@@ -3924,6 +4100,8 @@ namespace Ogre {
         HardwareVertexBufferSharedPtr vbuf;
         // unsigned long* pColours (RGBA 8888 format x numVertices)
         dest->vertexDeclaration->addElement(bindIdx, 0, VET_COLOUR, VES_DIFFUSE);
+        if (!checkChunkRemainingSize(mCurrentstreamLen, dest->vertexCount, 4))
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Vertex buffer size exceeds remaining chunk data");
         vbuf = pMesh->getHardwareBufferManager()->createVertexBuffer(
             dest->vertexDeclaration->getVertexSize(bindIdx),
             dest->vertexCount,
@@ -3948,6 +4126,8 @@ namespace Ogre {
             VertexElement::multiplyTypeCount(VET_FLOAT1, dim),
             VES_TEXTURE_COORDINATES,
             texCoordSet);
+        if (!checkChunkRemainingSize(mCurrentstreamLen, dest->vertexCount, dest->vertexDeclaration->getVertexSize(bindIdx)))
+            OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "Vertex buffer size exceeds remaining chunk data");
         vbuf = pMesh->getHardwareBufferManager()->createVertexBuffer(
             dest->vertexDeclaration->getVertexSize(bindIdx),
             dest->vertexCount,

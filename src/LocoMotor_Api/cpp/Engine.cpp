@@ -29,7 +29,6 @@
 
 #include <iostream>
 #include <fstream>
-#include <SDL_messagebox.h>
 #include <LocalSave.h>
 
 using namespace LocoMotor;
@@ -69,18 +68,20 @@ bool Engine::init() {
 	initializeStartingDataFromJson(executableData);
 
 	if (!initializeGraphics(executableData)) {
+		delete executableData;
 		return false;
 	}
 
 	if (!Scripting::ScriptManager::Init()) {
 		Graphics::GraphicsManager::Release();
+		delete executableData;
 		return false;
 	}
 
 	if (!initializeAudio(executableData)) {
 		Scripting::ScriptManager::Release();
 		Graphics::GraphicsManager::Release();
-		
+		delete executableData;
 		return false;
 	}
 
@@ -89,6 +90,7 @@ bool Engine::init() {
 		Physics::PhysicsManager::Release();
 		Scripting::ScriptManager::Release();
 		Graphics::GraphicsManager::Release();
+		delete executableData;
 		return false;
 	}
 	//PhysicsManager::GetInstance()->SetContactStartCallback(LMcontactStart);
@@ -107,6 +109,7 @@ bool Engine::init() {
 		//InputManager::Release();
 		//SceneManager::Release();
 		//ScriptManager::Release();
+		delete executableData;
 		return false;
 	}
 	ComponentsFactory* cmpFac = ComponentsFactory::GetInstance();
@@ -118,6 +121,7 @@ bool Engine::init() {
 		Audio::AudioManager::Release();
 		Scripting::ScriptManager::Release();
 		Graphics::GraphicsManager::Release();
+		delete executableData;
 		return false;
 	}
 	
@@ -132,6 +136,7 @@ bool Engine::init() {
 		Audio::AudioManager::Release();
 		Scripting::ScriptManager::Release();
 		Graphics::GraphicsManager::Release();
+		delete executableData;
 		return false;
 	}
 
@@ -279,6 +284,12 @@ bool Engine::mainLoop() {
 		_scnManager->changeScene(_startingSceneName);
 	}
 
+	auto inputManager = Input::InputManager::GetInstance();
+	auto physicsManager = Physics::PhysicsManager::GetInstance();
+	auto scriptManager = Scripting::ScriptManager::GetInstance();
+	auto audioManager = Audio::AudioManager::GetInstance();
+	auto graphicsManager = Graphics::GraphicsManager::GetInstance();
+
 	float _dt;
 	float _lastFrameTime = clock() / (float) CLOCKS_PER_SEC;
 
@@ -292,7 +303,7 @@ bool Engine::mainLoop() {
 			break;
 		}
 
-		if (Input::InputManager::GetInstance()->RegisterEvents()) {
+		if (inputManager->RegisterEvents()) {
 			_exit = true;
 		}
 
@@ -302,7 +313,7 @@ bool Engine::mainLoop() {
 		fixedTime += _dt;
 		_lastFrameTime = time;
 		while (fixedTime >= fixedTimeStep) {
-			Physics::PhysicsManager::GetInstance()->update(fixedTimeStep);
+			physicsManager->update(fixedTimeStep);
 			_scnManager->fixedUpdate();
 			fixedTime -= fixedTimeStep;
 		}
@@ -310,16 +321,14 @@ bool Engine::mainLoop() {
 
 		_scnManager->update(_dt);
 
-		Scripting::ScriptManager::GetInstance()->gcCollect();
+		scriptManager->gcCollect();
 
-		Audio::AudioManager::GetInstance()->update();
+		audioManager->update();
 
-		if (!Graphics::GraphicsManager::GetInstance()->render()) {
+		if (!graphicsManager->render()) {
 			_exit = true;
 		}
 	}
-
-
 
 	SceneManager::Release();
 	Input::InputManager::Release();
@@ -334,56 +343,12 @@ bool Engine::mainLoop() {
 }
 
 int Engine::ShowWindow(int type, std::string msg) {
-	const SDL_MessageBoxButtonData buttons[] = {
-		{0, 1, "Close Game" },
-		{0, 0, "Ok" },
-
-	};
-	const SDL_MessageBoxButtonData buttons2[] = {
-		{0, 1, "Close Game" },
-
-	};
-	const SDL_MessageBoxColorScheme colorScheme = { {0, 29, 112} };
-
-
-	SDL_MessageBoxData messageBoxData;
-	if (type == 0) {
-		messageBoxData = {
-			SDL_MESSAGEBOX_INFORMATION,
-			NULL,
-			"Info",
-			msg.c_str(),
-			SDL_arraysize(buttons),
-			buttons,
-			&colorScheme
-		};
+	
+	if (Graphics::GraphicsManager::GetInstance() != nullptr)
+	{
+		return Graphics::GraphicsManager::GetInstance()->ShowPopUpWindow(type, msg);
 	}
-	else if (type == 1) {
-		messageBoxData = {
-			SDL_MESSAGEBOX_WARNING,
-			NULL,
-			"Warning",
-			msg.c_str(),
-			SDL_arraysize(buttons),
-			buttons,
-			&colorScheme
-		};
-	}
-	else {
-		messageBoxData = {
-			SDL_MESSAGEBOX_ERROR,
-			NULL,
-			"Error",
-			msg.c_str(),
-			SDL_arraysize(buttons2),
-			buttons2,
-			&colorScheme
-		};
-	}
-	int butId = -1;
-	SDL_ShowMessageBox(&messageBoxData, &butId);
-
-	return butId;
+	return 0;
 }
 
 void Engine::Quit() {

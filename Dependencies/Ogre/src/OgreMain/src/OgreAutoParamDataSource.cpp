@@ -29,9 +29,9 @@ THE SOFTWARE.
 
 #include "OgreAutoParamDataSource.h"
 #include "OgreRenderable.h"
-#include "OgreRenderTarget.h"
 #include "OgreControllerManager.h"
 #include "OgreViewport.h"
+#include "OgreFroxelizer.h"
 
 namespace Ogre {
     //-----------------------------------------------------------------------------
@@ -52,12 +52,13 @@ namespace Ogre {
          mCameraPositionDirty(true),
          mCameraPositionObjectSpaceDirty(true),
          mAmbientLight(ColourValue::Black),
+         mShadowColour(ColourValue(0.25, 0.25, 0.25)),
          mPassNumber(0),
          mSceneDepthRangeDirty(true),
          mLodCameraPositionDirty(true),
          mLodCameraPositionObjectSpaceDirty(true),
          mCurrentRenderable(0),
-         mCurrentCamera(0), 
+         mCurrentCamera(0),
          mCameraRelativeRendering(false),
          mCurrentLightList(0),
          mCurrentRenderTarget(0),
@@ -65,12 +66,18 @@ namespace Ogre {
          mCurrentSceneManager(0),
          mMainCamBoundsInfo(0),
          mCurrentPass(0),
-         mDummyNode(NULL)
+         mDummyNode(NULL),
+         mLastLightHash(1),
+         mGpuParamsDirty(GPV_ALL),
+         mCurrentUseIdentityView(false),
+         mCurrentUseIdentityProj(false)
     {
         mBlankLight.setDiffuseColour(ColourValue::Black);
         mBlankLight.setSpecularColour(ColourValue::Black);
         mBlankLight.setAttenuation(0,1,0,0);
         mDummyNode.attachObject(&mBlankLight);
+        mFroxelizer = std::make_unique<Froxelizer>();
+
         for(size_t i = 0; i < OGRE_MAX_SIMULTANEOUS_LIGHTS; ++i)
         {
             mTextureViewProjMatrixDirty[i] = true;
@@ -82,6 +89,7 @@ namespace Ogre {
         }
 
     }
+    AutoParamDataSource::~AutoParamDataSource() = default;
     //-----------------------------------------------------------------------------
 	const Camera* AutoParamDataSource::getCurrentCamera() const
 	{
@@ -103,15 +111,32 @@ namespace Ogre {
     //-----------------------------------------------------------------------------
     void AutoParamDataSource::setCurrentRenderable(const Renderable* rend)
     {
+        mGpuParamsDirty |= GPV_PER_OBJECT;
+
+        bool useIdentityView = rend && rend->getUseIdentityView();
+        if (mCurrentUseIdentityView != useIdentityView)
+        {
+            mCurrentUseIdentityView = useIdentityView;
+            mViewMatrixDirty = true;
+            mInverseViewMatrixDirty = true;
+            mViewProjMatrixDirty = true;
+            mGpuParamsDirty |= GPV_GLOBAL;
+        }
+
+        bool useIdentityProj = rend && rend->getUseIdentityProjection();
+        if (mCurrentUseIdentityProj != useIdentityProj)
+        {
+            mCurrentUseIdentityProj = useIdentityProj;
+            mProjMatrixDirty = true;
+            mViewProjMatrixDirty = true;
+            mGpuParamsDirty |= GPV_GLOBAL;
+        }
+
         mCurrentRenderable = rend;
         mWorldMatrixDirty = true;
-        mViewMatrixDirty = true;
-        mProjMatrixDirty = true;
         mWorldViewMatrixDirty = true;
-        mViewProjMatrixDirty = true;
         mWorldViewProjMatrixDirty = true;
         mInverseWorldMatrixDirty = true;
-        mInverseViewMatrixDirty = true;
         mInverseWorldViewMatrixDirty = true;
         mInverseTransposeWorldMatrixDirty = true;
         mInverseTransposeWorldViewMatrixDirty = true;
@@ -143,10 +168,33 @@ namespace Ogre {
         mLodCameraPositionObjectSpaceDirty = true;
         mLodCameraPositionDirty = true;
     }
+    void AutoParamDataSource::setCameraArray(const std::vector<const Camera*> cameras)
+    {
+        mCameraArray = cameras;
+    }
     //-----------------------------------------------------------------------------
     void AutoParamDataSource::setCurrentLightList(const LightList* ll)
     {
+        static LightList NULL_LIGHTS;
+        ll = ll ? ll : &NULL_LIGHTS;
+
+        // always refresh the pointer: callers may pass a stack-local LightList
+        // whose address differs from the previous one, even if its hash happens to match
         mCurrentLightList = ll;
+
+        uint32 hash = FastHash((const char*)ll->data(), ll->size() * sizeof(Light*));
+        if (hash == mLastLightHash)
+            return;
+
+        mLastLightHash = hash;
+        mGpuParamsDirty |= GPV_LIGHTS;
+
+        mLightPosViewSpaceArray.clear();
+        mLightAttenuationArray.clear();
+        mSpotlightParamsArray.clear();
+        mLightDirViewSpaceArray.clear();
+        mLightDiffuseColourPowerScaledArray.clear();
+
         for(size_t i = 0; i < ll->size() && i < OGRE_MAX_SIMULTANEOUS_LIGHTS; ++i)
         {
             mSpotlightViewProjMatrixDirty[i] = true;
@@ -254,6 +302,74 @@ namespace Ogre {
             return Vector4f(1.0, 0.0, 0.0, 0.0); // since the main op is pow(.., vec4.z), this will result in 1.0
         }
     }
+    const Vector4f* AutoParamDataSource::getLightPositionViewSpaceArray(size_t size) const
+    {
+        if (size > mLightPosViewSpaceArray.size())
+        {
+            getViewMatrix(); // refresh view matrix
+            mLightPosViewSpaceArray.resize(size);
+            for (size_t i = 0; i < size; ++i)
+            {
+                mLightPosViewSpaceArray[i] = Vector4f(mViewMatrix * getLightAs4DVector(i));
+            }
+        }
+
+        return mLightPosViewSpaceArray.data();
+    }
+    const Vector4f* AutoParamDataSource::getLightAttenuationArray(size_t size) const
+    {
+        if (size > mLightAttenuationArray.size())
+        {
+            mLightAttenuationArray.resize(size);
+            for (size_t i = 0; i < size; ++i)
+            {
+                mLightAttenuationArray[i] = getLightAttenuation(i);
+            }
+        }
+
+        return mLightAttenuationArray.data();
+    }
+    const Vector4f* AutoParamDataSource::getSpotlightParamsArray(size_t size) const
+    {
+        if (size > mSpotlightParamsArray.size())
+        {
+            mSpotlightParamsArray.resize(size);
+            for (size_t i = 0; i < size; ++i)
+            {
+                mSpotlightParamsArray[i] = getSpotlightParams(i);
+            }
+        }
+
+        return mSpotlightParamsArray.data();
+    }
+    const Vector4f* AutoParamDataSource::getLightDirectionViewSpaceArray(size_t size) const
+    {
+        if (size > mLightDirViewSpaceArray.size())
+        {
+            auto invTransViewMatrix = getInverseTransposeViewMatrix().linear();
+            mLightDirViewSpaceArray.resize(size);
+            for (size_t i = 0; i < size; ++i)
+            {
+                Vector3 dirView = invTransViewMatrix * getLightDirection(i);
+                mLightDirViewSpaceArray[i] = Vector4f(dirView.x, dirView.y, dirView.z, 0.0f);
+            }
+        }
+
+        return mLightDirViewSpaceArray.data();
+    }
+    const ColourValue* AutoParamDataSource::getLightDiffuseColourPowerScaledArray(size_t size) const
+    {
+        if (size > mLightDiffuseColourPowerScaledArray.size())
+        {
+            mLightDiffuseColourPowerScaledArray.resize(size);
+            for (size_t i = 0; i < size; ++i)
+            {
+                mLightDiffuseColourPowerScaledArray[i] = getLightDiffuseColourWithPower(i);
+            }
+        }
+
+        return mLightDiffuseColourPowerScaledArray.data();
+    }
     //-----------------------------------------------------------------------------
     void AutoParamDataSource::setMainCamBoundsInfo(VisibleObjectsBoundsInfo* info)
     {
@@ -307,21 +423,26 @@ namespace Ogre {
         return mWorldMatrixArray + int(MeshManager::getBonesUseObjectSpace());
     }
     //-----------------------------------------------------------------------------
+    Affine3 AutoParamDataSource::getViewMatrix(const Camera* cam) const
+    {
+        Affine3 view;
+        if (mCurrentUseIdentityView)
+            view = Affine3::IDENTITY;
+        else
+        {
+            view = cam->getViewMatrix(true);
+            if (mCameraRelativeRendering)
+            {
+                view.setTrans(Vector3::ZERO);
+            }
+        }
+        return view;
+    }
     const Affine3& AutoParamDataSource::getViewMatrix(void) const
     {
         if (mViewMatrixDirty)
         {
-            if (mCurrentRenderable && mCurrentRenderable->getUseIdentityView())
-                mViewMatrix = Affine3::IDENTITY;
-            else
-            {
-                mViewMatrix = mCurrentCamera->getViewMatrix(true);
-                if (mCameraRelativeRendering)
-                {
-                    mViewMatrix.setTrans(Vector3::ZERO);
-                }
-
-            }
+            mViewMatrix = getViewMatrix(mCurrentCamera);
             mViewMatrixDirty = false;
         }
         return mViewMatrix;
@@ -337,31 +458,40 @@ namespace Ogre {
         return mViewProjMatrix;
     }
     //-----------------------------------------------------------------------------
+    Matrix4 AutoParamDataSource::getProjectionMatrix(const Camera* cam) const
+    {
+        Matrix4 proj;
+
+        // NB use API-independent projection matrix since GPU programs
+        // bypass the API-specific handedness and use right-handed coords
+        if (mCurrentUseIdentityProj)
+        {
+            // Use identity projection matrix, still need to take RS depth into account.
+            RenderSystem* rs = Root::getSingleton().getRenderSystem();
+            rs->_convertProjectionMatrix(Matrix4::IDENTITY, proj, true);
+        }
+        else
+        {
+            proj = cam->getProjectionMatrixWithRSDepth();
+        }
+
+        if (mCurrentRenderTarget && mCurrentRenderTarget->requiresTextureFlipping())
+        {
+            // Because we're not using setProjectionMatrix, this needs to be done here
+            // Invert transformed y
+            proj[1][0] = -proj[1][0];
+            proj[1][1] = -proj[1][1];
+            proj[1][2] = -proj[1][2];
+            proj[1][3] = -proj[1][3];
+        }
+
+        return proj;
+    }
     const Matrix4& AutoParamDataSource::getProjectionMatrix(void) const
     {
         if (mProjMatrixDirty)
         {
-            // NB use API-independent projection matrix since GPU programs
-            // bypass the API-specific handedness and use right-handed coords
-            if (mCurrentRenderable && mCurrentRenderable->getUseIdentityProjection())
-            {
-                // Use identity projection matrix, still need to take RS depth into account.
-                RenderSystem* rs = Root::getSingleton().getRenderSystem();
-                rs->_convertProjectionMatrix(Matrix4::IDENTITY, mProjectionMatrix, true);
-            }
-            else
-            {
-                mProjectionMatrix = mCurrentCamera->getProjectionMatrixWithRSDepth();
-            }
-            if (mCurrentRenderTarget && mCurrentRenderTarget->requiresTextureFlipping())
-            {
-                // Because we're not using setProjectionMatrix, this needs to be done here
-                // Invert transformed y
-                mProjectionMatrix[1][0] = -mProjectionMatrix[1][0];
-                mProjectionMatrix[1][1] = -mProjectionMatrix[1][1];
-                mProjectionMatrix[1][2] = -mProjectionMatrix[1][2];
-                mProjectionMatrix[1][3] = -mProjectionMatrix[1][3];
-            }
+            mProjectionMatrix = getProjectionMatrix(mCurrentCamera);
             mProjMatrixDirty = false;
         }
         return mProjectionMatrix;
@@ -381,10 +511,23 @@ namespace Ogre {
     {
         if (mWorldViewProjMatrixDirty)
         {
-            mWorldViewProjMatrix = getProjectionMatrix() * getWorldViewMatrix();
+            // (proj*view) * world: spares a matrix multiply, if only the renderable changes
+            mWorldViewProjMatrix = getViewProjectionMatrix() * getWorldMatrix();
             mWorldViewProjMatrixDirty = false;
         }
         return mWorldViewProjMatrix;
+    }
+    Matrix4 AutoParamDataSource::getWorldViewProjMatrix(size_t index) const
+    {
+        if (index >= mCameraArray.size())
+        {
+            return Matrix4::IDENTITY;
+        }
+
+        // dont bother caching this, as it invalidates per object
+        const auto& projectionMatrix = getProjectionMatrix(mCameraArray[index]);
+        const auto& viewMatrix = getViewMatrix(mCameraArray[index]);
+        return projectionMatrix * viewMatrix * getWorldMatrix();
     }
     //-----------------------------------------------------------------------------
     const Affine3& AutoParamDataSource::getInverseWorldMatrix(void) const
@@ -520,6 +663,7 @@ namespace Ogre {
     //-----------------------------------------------------------------------------
     void AutoParamDataSource::setAmbientLightColour(const ColourValue& ambient)
     {
+        mGpuParamsDirty |= GPV_GLOBAL;
         mAmbientLight = ambient;
     }
     //---------------------------------------------------------------------
@@ -541,6 +685,7 @@ namespace Ogre {
     //-----------------------------------------------------------------------------
     void AutoParamDataSource::setCurrentPass(const Pass* pass)
     {
+        mGpuParamsDirty |= GPV_GLOBAL;
         mCurrentPass = pass;
     }
     //-----------------------------------------------------------------------------
@@ -628,8 +773,14 @@ namespace Ogre {
     void AutoParamDataSource::setFog(FogMode mode, const ColourValue& colour,
         Real expDensity, Real linearStart, Real linearEnd)
     {
-        (void)mode; // ignored
         mFogColour = colour;
+        if (mode == FOG_NONE)
+        {
+            // neutral, so shaders that apply fog regardless of the mode leave the colour as is:
+            // exp(-0 * d) = 1 and the linear factor (z - d) * w = 1 + d >= 1
+            mFogParams = Vector4f(0, 0, -1, -1);
+            return;
+        }
         mFogParams[0] = expDensity;
         mFogParams[1] = linearStart;
         mFogParams[2] = linearEnd;
@@ -693,7 +844,7 @@ namespace Ogre {
                     mTextureViewProjMatrix[index] = 
                         Matrix4::CLIPSPACE2DTOIMAGESPACE *
                         mCurrentTextureProjector[index]->getProjectionMatrixWithRSDepth() * 
-                        mCurrentTextureProjector[index]->getViewMatrix();
+                        mCurrentTextureProjector[index]->Frustum::getViewMatrix();
                 }
                 mTextureViewProjMatrixDirty[index] = false;
             }
@@ -1035,17 +1186,17 @@ namespace Ogre {
         return mCurrentCamera->getDerivedUp();
     }
     //-----------------------------------------------------------------------------
-    Real AutoParamDataSource::getFOV() const
+    float AutoParamDataSource::getFOV() const
     { 
         return mCurrentCamera->getFOVy().valueRadians(); 
     }
     //-----------------------------------------------------------------------------
-    Real AutoParamDataSource::getNearClipDistance() const
+    float AutoParamDataSource::getNearClipDistance() const
     { 
         return mCurrentCamera->getNearClipDistance(); 
     }
     //-----------------------------------------------------------------------------
-    Real AutoParamDataSource::getFarClipDistance() const
+    float AutoParamDataSource::getFarClipDistance() const
     { 
         return mCurrentCamera->getFarClipDistance(); 
     }
@@ -1133,9 +1284,13 @@ namespace Ogre {
             return dummy;
     }
     //---------------------------------------------------------------------
+    void AutoParamDataSource::setShadowColour(const ColourValue& colour)
+    {
+        mShadowColour = colour;
+    }
     const ColourValue& AutoParamDataSource::getShadowColour() const
     {
-        return mCurrentSceneManager->getShadowColour();
+        return mShadowColour;
     }
     //-------------------------------------------------------------------------
     void AutoParamDataSource::updateLightCustomGpuParameter(const GpuProgramParameters::AutoConstantEntry& constantEntry, GpuProgramParameters *params) const
@@ -1149,5 +1304,30 @@ namespace Ogre {
         }
     }
 
-}
+    const Vector4f& AutoParamDataSource::getFroxelTileParams() const
+    {
+        mFroxelizer->updateLayout(mCurrentCamera, mCurrentViewport);
+        return mFroxelizer->getTileParams();
+    }
 
+    const Vector4f& AutoParamDataSource::getFroxelDepthParams() const
+    {
+        mFroxelizer->updateLayout(mCurrentCamera, mCurrentViewport);
+        return mFroxelizer->getDepthParams();
+    }
+    bool AutoParamDataSource::refreshFroxelData() const
+    {
+        mFroxelizer->updateLayout(mCurrentCamera, mCurrentViewport);
+        return mFroxelizer->binLights(mCurrentCamera, *mCurrentLightList);
+    }
+    const std::vector<uint32>& AutoParamDataSource::getFroxelGrid() const
+    {
+        refreshFroxelData();
+        return mFroxelizer->getGrid();
+    }
+    const std::vector<uint32>& AutoParamDataSource::getFroxelRecords() const
+    {
+        refreshFroxelData();
+        return mFroxelizer->getRecords();
+    }
+} // namespace Ogre

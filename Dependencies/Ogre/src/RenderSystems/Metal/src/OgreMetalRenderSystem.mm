@@ -183,6 +183,7 @@ namespace Ogre
         rsc->setCapability(RSC_VERTEX_PROGRAM);
         rsc->setCapability(RSC_VERTEX_BUFFER_INSTANCE_DATA);
         rsc->setCapability(RSC_VERTEX_FORMAT_INT_10_10_10_2);
+        rsc->setCapability(RSC_VERTEX_FORMAT_16X3);
         rsc->setCapability(RSC_MIPMAP_LOD_BIAS);
         rsc->setCapability(RSC_ALPHA_TO_COVERAGE);
         rsc->setMaxPointSize(256);
@@ -197,6 +198,13 @@ namespace Ogre
         rsc->setVertexProgramConstantFloatCount( 16384 );
         rsc->setFragmentProgramConstantFloatCount( 16384 );
         rsc->setComputeProgramConstantFloatCount( 16384 );
+
+#if OGRE_PLATFORM == OGRE_PLATFORM_APPLE_IOS
+        if( [mActiveDevice->mDevice supportsFeatureSet:MTLFeatureSet_iOS_GPUFamily5_v1] )
+            rsc->setCapability( RSC_VP_RT_INDEX_ANY_SHADER );
+#else
+        rsc->setCapability( RSC_VP_RT_INDEX_ANY_SHADER );
+#endif
 
 #if OGRE_PLATFORM != OGRE_PLATFORM_APPLE_IOS
         uint8 mrtCount = 8u;
@@ -303,7 +311,9 @@ namespace Ogre
 
             fireEvent("RenderSystemCapabilitiesCreated");
 
-            initialiseFromRenderSystemCapabilities( mCurrentCapabilities, 0 );
+            //DepthBuffer::DefaultDepthBufferFormat = PF_D32_FLOAT_X24_S8_UINT;
+            mMetalProgramFactory = new MetalProgramFactory( &mDevice );
+            HighLevelGpuProgramManager::getSingleton().addFactory( mMetalProgramFactory );
 
             mTextureManager = new MetalTextureManager( &mDevice );
             mHardwareBufferManager = new MetalHardwareBufferManager( &mDevice );
@@ -440,7 +450,7 @@ namespace Ogre
             }
         }
 
-        DepthBuffer *retVal = new MetalDepthBuffer( 0, this, renderTarget->getWidth(),
+        DepthBuffer *retVal = new MetalDepthBuffer( renderTarget->getDepthBufferPool(), this, renderTarget->getWidth(),
                                                     renderTarget->getHeight(),
                                                     renderTarget->getFSAA(),
                                                     depthFormat, false,
@@ -875,19 +885,14 @@ namespace Ogre
                 auto metalBuffer = mCurrentIndexBuffer->indexBuffer->_getImpl<MetalHardwareBufferCommon>();
                 __unsafe_unretained id<MTLBuffer> indexBuffer = metalBuffer->getBufferName( offsetStart );
 
+                // On iOS indexBufferOffset must be a multiple of 4 bytes.
 #if OGRE_PLATFORM == OGRE_PLATFORM_APPLE_IOS
                 OgreAssertDbg( ((mCurrentIndexBuffer->indexStart * bytesPerIndexElement) & 0x03) == 0
                             ,"Index Buffer must be aligned to 4 bytes. If you're messing with "
                             "IndexBuffer::indexStart, you've entered an invalid "
                             "indexStart; not supported by the Metal API." );
+#endif
 
-                [mActiveRenderEncoder drawIndexedPrimitives:mCurrentPrimType
-                           indexCount:mCurrentIndexBuffer->indexCount
-                            indexType:indexType
-                          indexBuffer:indexBuffer
-                    indexBufferOffset:mCurrentIndexBuffer->indexStart * bytesPerIndexElement + offsetStart
-                        instanceCount:numberOfInstances];
-#else
                 [mActiveRenderEncoder drawIndexedPrimitives:mCurrentPrimType
                            indexCount:mCurrentIndexBuffer->indexCount
                             indexType:indexType
@@ -896,7 +901,6 @@ namespace Ogre
                         instanceCount:numberOfInstances
                            baseVertex:mCurrentVertexBuffer->vertexStart
                          baseInstance:0];
-#endif
             } while (updatePassIterationRenderState());
         }
         else
@@ -913,11 +917,7 @@ namespace Ogre
                                                  clamp:0.0f];
                 }
 
-#if OGRE_PLATFORM == OGRE_PLATFORM_APPLE_IOS
-                const uint32 vertexStart = 0;
-#else
                 const uint32 vertexStart = static_cast<uint32>( mCurrentVertexBuffer->vertexStart );
-#endif
 
                 if (numberOfInstances > 1)
                 {
@@ -1087,10 +1087,10 @@ namespace Ogre
 
             MetalDepthBuffer *depthBuffer = static_cast<MetalDepthBuffer*>( target->getDepthBuffer() );
 
-            if( target->getDepthBufferPool() != DepthBuffer::POOL_NO_DEPTH && !depthBuffer )
+            if (target->getDepthBufferPool() != RBP_NONE && !depthBuffer)
             {
                 // Depth is automatically managed and there is no depth buffer attached to this RT
-                setDepthBufferFor( target );
+                setDepthBufferFor(target);
             }
 
             depthBuffer = static_cast<MetalDepthBuffer*>( target->getDepthBuffer() );
@@ -1152,13 +1152,6 @@ namespace Ogre
     //-------------------------------------------------------------------------
     void MetalRenderSystem::markProfileEvent( const String &event )
     {
-    }
-    //-------------------------------------------------------------------------
-    void MetalRenderSystem::initialiseFromRenderSystemCapabilities(RenderSystemCapabilities* caps, RenderTarget* primary)
-    {
-        //DepthBuffer::DefaultDepthBufferFormat = PF_D32_FLOAT_X24_S8_UINT;
-        mMetalProgramFactory = new MetalProgramFactory( &mDevice );
-        HighLevelGpuProgramManager::getSingleton().addFactory( mMetalProgramFactory );
     }
     //-------------------------------------------------------------------------
     void MetalRenderSystem::setStencilState(const StencilState& state)

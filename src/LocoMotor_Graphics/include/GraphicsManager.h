@@ -10,8 +10,22 @@
 
 #include <map>
 
+#if defined(_MSC_VER) && defined(_DEBUG)
+#define OGRE_DEBUG_NS_BEGIN namespace DEBUG_BUILD_REQUIRED {
+#define OGRE_DEBUG_NS_END }
 namespace Ogre {
+	namespace DEBUG_BUILD_REQUIRED {
+	} using namespace DEBUG_BUILD_REQUIRED;
+}
+#else
+#define OGRE_DEBUG_NS_BEGIN
+#define OGRE_DEBUG_NS_END
+#endif
+
+namespace Ogre {
+	OGRE_DEBUG_NS_BEGIN
 	class Root;
+	OGRE_DEBUG_NS_END
 	class RenderWindow;
 	class SceneManager;
 	class SceneNode;
@@ -104,6 +118,8 @@ namespace LocoMotor {
 			void destroyNode(std::string name);
 			/// @brief Returns the SceneManager of Ogre
 			Ogre::SceneManager* getOgreSceneManager();
+
+			MOTOR_API static int ShowPopUpWindow(int type, std::string msg);
 
 		protected:
 			Ogre::Root* _root;

@@ -33,18 +33,23 @@ namespace RTShader {
 String GLSLProgramWriter::TargetLanguage = "glsl";
 
 //-----------------------------------------------------------------------
-GLSLProgramWriter::GLSLProgramWriter() : mIsGLSLES(false), mIsVulkan(false)
+GLSLProgramWriter::GLSLProgramWriter() : mGLSLVersion(100), mIsGLSLES(false), mIsVulkan(false)
 {
-    auto* rs = Root::getSingleton().getRenderSystem();
-    mGLSLVersion = rs ? rs->getNativeShadingLanguageVersion() : 120;
+    initializeStringMaps();
 
-    if(rs && rs->getCapabilities()->isShaderProfileSupported("spirv"))
+    auto* rs = Root::getSingleton().getRenderSystem();
+    if (!rs)
+        return;
+
+    mGLSLVersion = rs->getNativeShadingLanguageVersion();
+
+    if (rs->getCapabilities()->isShaderProfileSupported("spirv"))
     {
         mGLSLVersion = 460;
         mIsVulkan = true;
     }
 
-    initializeStringMaps();
+    mIsGLSLES = rs->getCapabilities()->isShaderProfileSupported("glsles");
 }
 
 //-----------------------------------------------------------------------
@@ -66,8 +71,10 @@ void GLSLProgramWriter::initializeStringMaps()
     mGpuConstTypeMap[GCT_SAMPLER2DARRAY] = "sampler2DArray";
     mGpuConstTypeMap[GCT_SAMPLER3D] = "sampler3D";
     mGpuConstTypeMap[GCT_SAMPLERCUBE] = "samplerCube";
+    mGpuConstTypeMap[GCT_SAMPLERCUBESHADOW] = "samplerCubeShadow";
     mGpuConstTypeMap[GCT_SAMPLER1DSHADOW] = "sampler1DShadow";
     mGpuConstTypeMap[GCT_SAMPLER2DSHADOW] = "sampler2DShadow";
+    mGpuConstTypeMap[GCT_SAMPLER2DARRAYSHADOW] = "sampler2DArrayShadow";
     mGpuConstTypeMap[GCT_SAMPLER_EXTERNAL_OES] = "samplerExternalOES";
     mGpuConstTypeMap[GCT_MATRIX_2X2] = "mat2";
     mGpuConstTypeMap[GCT_MATRIX_2X3] = "mat2x3";
@@ -102,7 +109,72 @@ void GLSLProgramWriter::initializeStringMaps()
 void GLSLProgramWriter::writeSourceCode(std::ostream& os, Program* program)
 {
     // Write the current version (this force the driver to more fulfill the glsl standard)
-    os << "#version "<< mGLSLVersion << std::endl;
+    os << "OGRE_NATIVE_GLSL_VERSION_DIRECTIVE\n";
+
+    for(const auto& p : program->getParameters())
+    {
+        if(p->getType() != GCT_SAMPLER_EXTERNAL_OES)
+            continue;
+        if(mGLSLVersion > 100)
+            os << "#extension GL_OES_EGL_image_external_essl3 : require\n";
+        else
+            os << "#extension GL_OES_EGL_image_external : require\n";
+
+        break;
+    }
+
+    if (program->getType() == GPT_VERTEX_PROGRAM && program->getMain()->getOutputParameter(Parameter::SPC_LAYER))
+    {
+        os << "#extension GL_ARB_shader_viewport_layer_array : require\n";
+    }
+
+    writeProgramTitle(os, program);
+
+    int sharedBinding = GPT_FRAGMENT_PROGRAM + 1;
+    for (const auto& shared : program->getSharedParameters())
+        writeUniformBlock(os, shared->getName(), sharedBinding++, shared);
+
+    const UniformParameterList& parameterList = program->getParameters();
+
+    // Generate global variable code.
+    auto* rs = Root::getSingleton().getRenderSystem();
+    auto hasSSO = rs ? rs->getCapabilities()->hasCapability(RSC_SEPARATE_SHADER_OBJECTS) : false;
+
+    // Write the uniforms
+    UniformParameterList uniforms;
+    for (const auto& param : parameterList)
+    {
+        if(!param->isSampler())
+        {
+            uniforms.push_back(param);
+            continue;
+        }
+        writeSamplerParameter(os, param);
+        os << ";" << std::endl;
+    }
+    if (mIsVulkan && !uniforms.empty())
+    {
+        writeUniformBlock(os, "OgreUniforms", program->getType(), uniforms);
+        uniforms.clear();
+    }
+
+    int uniformLoc = 0;
+    for (const auto& uparam : uniforms)
+    {
+        if(mGLSLVersion >= 430 && hasSSO)
+        {
+            os << "layout(location = " << uniformLoc << ") ";
+            auto esize = GpuConstantDefinition::getElementSize(uparam->getType(), true) / 4;
+            uniformLoc += esize * std::max<int>(uparam->getSize(), 1);
+        }
+
+        os << "uniform\t";
+        if(mIsGLSLES)
+            os << "highp\t"; // force highp to avoid precision mismatch between VP/ FP
+        writeParameter(os, uparam);
+        os << ";\n";
+    }
+    os << std::endl;
 
     // Generate dependencies.
     writeProgramDependencies(os, program);
@@ -127,67 +199,42 @@ void GLSLProgramWriter::writeUniformBlock(std::ostream& os, const String& name, 
     os << "};\n";
 }
 
-void GLSLProgramWriter::writeMainSourceCode(std::ostream& os, Program* program)
+void GLSLProgramWriter::writeUniformBlock(std::ostream& os, const String& name, int binding,
+                                          const GpuSharedParametersPtr& params)
 {
-    GpuProgramType gpuType = program->getType();
-    if(gpuType == GPT_GEOMETRY_PROGRAM)
+    // Explicit binding needs GLSL 420 / SPIR-V; otherwise the RS assigns it by block name.
+    bool explicitBinding = mIsVulkan || mGLSLVersion >= 420;
+
+    os << "layout(";
+    if (explicitBinding)
+        os << "binding = " << binding << ", ";
+    os << "std140, row_major) uniform " << name << " {\n";
+
+    for (const auto& e : params->getConstantDefinitionsSorted())
     {
-        OGRE_EXCEPT( Exception::ERR_NOT_IMPLEMENTED,
-            "Geometry Program not supported in GLSL writer ",
-            "GLSLProgramWriter::writeSourceCode" );
-    }
+        const GpuConstantDefinition& def = e.second;
 
-    const UniformParameterList& parameterList = program->getParameters();
+        if (def.constType == GCT_MATRIX_3X4 || def.constType == GCT_MATRIX_2X4)
+            os << "layout(column_major) ";
 
-    // Generate global variable code.
-    writeUniformParametersTitle(os, program);
-    os << std::endl;
-
-    auto* rs = Root::getSingleton().getRenderSystem();
-    auto hasSSO = rs ? rs->getCapabilities()->hasCapability(RSC_SEPARATE_SHADER_OBJECTS) : false;
-
-    // Write the uniforms
-    UniformParameterList uniforms;
-    for (const auto& param : parameterList)
-    {
-        if(!param->isSampler())
-        {
-            uniforms.push_back(param);
-            continue;
-        }
-        writeSamplerParameter(os, param);
-        os << ";" << std::endl;
-    }
-    if (mIsVulkan && !uniforms.empty())
-    {
-        writeUniformBlock(os, "OgreUniforms", gpuType, uniforms);
-        uniforms.clear();
-    }
-
-    int uniformLoc = 0;
-    for (const auto& uparam : uniforms)
-    {
-        if(mGLSLVersion >= 430 && hasSSO)
-        {
-            os << "layout(location = " << uniformLoc << ") ";
-            auto esize = GpuConstantDefinition::getElementSize(uparam->getType(), true) / 4;
-            uniformLoc += esize * std::max<int>(uparam->getSize(), 1);
-        }
-
-        os << "uniform\t";
-        if(mIsGLSLES)
-            os << "highp\t"; // force highp to avoid precision mismatch between VP/ FP
-        writeParameter(os, uparam);
+        os << "\t" << mGpuConstTypeMap[def.constType] << " " << e.first;
+        if (def.arraySize > 1)
+            os << "[" << def.arraySize << "]";
         os << ";\n";
     }
-    os << std::endl;
 
+    os << "};\n";
+}
+
+void GLSLProgramWriter::writeMainSourceCode(std::ostream& os, Program* program)
+{
     Function* curFunction = program->getMain();
     const ShaderParameterList& inParams = curFunction->getInputParameters();
 
     writeFunctionTitle(os, curFunction);
 
     // Write inout params and fill mInputToGLStatesMap
+    GpuProgramType gpuType = program->getType();
     writeInputParameters(os, curFunction, gpuType);
     writeOutParameters(os, curFunction, gpuType);
 
@@ -195,18 +242,15 @@ void GLSLProgramWriter::writeMainSourceCode(std::ostream& os, Program* program)
     os << "void main(void) {" << std::endl;
 
     // Write local parameters.
-    const ShaderParameterList& localParams = curFunction->getLocalParameters();
-    ShaderParameterConstIterator itParam = localParams.begin();
-    ShaderParameterConstIterator itParamEnd = localParams.end();
-
-    for (; itParam != itParamEnd; ++itParam)
+    for (const auto& p : curFunction->getLocalParameters())
     {
         os << "\t";
-        writeParameter(os, *itParam);
+        writeParameter(os, p);
         os << ";" << std::endl;
     }
     os << std::endl;
 
+    const UniformParameterList& parameterList = program->getParameters();
     for (const auto& pFuncInvoc : curFunction->getAtomInstances())
     {
         redirectGlobalWrites(os, pFuncInvoc, inParams, parameterList);
@@ -235,25 +279,19 @@ void GLSLProgramWriter::writeMainSourceCode(std::ostream& os, Program* program)
 //-----------------------------------------------------------------------
 void GLSLProgramWriter::writeInputParameters(std::ostream& os, Function* function, GpuProgramType gpuType)
 {
-    const ShaderParameterList& inParams = function->getInputParameters();
-
-    ShaderParameterConstIterator itParam = inParams.begin();
-    ShaderParameterConstIterator itParamEnd = inParams.end();
-
     int psInLocation = 0;
 
-    for ( ; itParam != itParamEnd; ++itParam)
+    for (const auto& p : function->getInputParameters())
     {
-        const ParameterPtr& pParam = *itParam;
-        auto paramContent = pParam->getContent();
-        auto paramSemantic = pParam->getSemantic();
-        const String& paramName = pParam->getName();
+        auto paramContent = p->getContent();
+        auto paramSemantic = p->getSemantic();
+        const String& paramName = p->getName();
 
         if (gpuType == GPT_FRAGMENT_PROGRAM)
         {
             if(paramContent == Parameter::SPC_POINTSPRITE_COORDINATE)
             {
-                pParam->_rename("gl_PointCoord");
+                p->_rename("gl_PointCoord");
                 continue;
             }
             else if(paramContent == Parameter::SPC_POINTSPRITE_SIZE)
@@ -261,21 +299,26 @@ void GLSLProgramWriter::writeInputParameters(std::ostream& os, Function* functio
                 // injected by matchVStoPSInterface, but only available in VS
                 continue;
             }
+            else if(paramSemantic == Parameter::SPS_LAYER)
+            {
+                p->_rename("gl_Layer");
+                continue;
+            }
             else if(paramSemantic == Parameter::SPS_POSITION)
             {
-                pParam->_rename("gl_FragCoord");
+                p->_rename("gl_FragCoord");
                 continue;
             }
             else if(paramSemantic == Parameter::SPS_FRONT_FACING)
             {
-                pParam->_rename("gl_FrontFacing");
+                p->_rename("gl_FrontFacing");
                 continue;
             }
 
             os << "IN(";
-            if(pParam->isHighP())
+            if(p->isHighP())
                 os << "f32"; // rely on unified shader vor f32vec4 etc.
-            os << mGpuConstTypeMap[pParam->getType()];
+            os << mGpuConstTypeMap[p->getType()];
             os << "\t";
             os << paramName;
             os << ", " << psInLocation++ << ")\n";
@@ -284,29 +327,28 @@ void GLSLProgramWriter::writeInputParameters(std::ostream& os, Function* functio
         {
             // Due the fact that glsl does not have register like cg we have to rename the params
             if(paramSemantic == Parameter::SPS_TEXTURE_COORDINATES)
-                pParam->_rename(StringUtil::format("uv%d", pParam->getIndex()));
+                p->_rename(StringUtil::format("uv%d", p->getIndex()));
             else if(paramContent == Parameter::SPC_COLOR_SPECULAR)
-                pParam->_rename("secondary_colour");
+                p->_rename("secondary_colour");
             else
-                pParam->_rename(mParamSemanticToNameMap[paramSemantic]);
-
+                p->_rename(mParamSemanticToNameMap[paramSemantic]);
             os << "IN(";
             // all uv texcoords passed by ogre are at least vec4
-            if ((paramSemantic == Parameter::SPS_TEXTURE_COORDINATES) && (pParam->getType() < GCT_FLOAT4))
+            if ((paramSemantic == Parameter::SPS_TEXTURE_COORDINATES) && (p->getType() < GCT_FLOAT4))
             {
                 os << "vec4";
             }
             else
             {
                 // the gl rendersystems only pass float attributes
-                GpuConstantType type = pParam->getType();
+                GpuConstantType type = p->getType();
                 if(!mIsVulkan && !GpuConstantDefinition::isFloat(type))
                     type = GpuConstantType(type & ~GpuConstantDefinition::getBaseType(type));
                 os << mGpuConstTypeMap[type];
             }
             os << "\t";
-            os << pParam->getName() << ", ";
-            writeParameterSemantic(os, pParam);  // maps to location
+            os << p->getName() << ", ";
+            writeParameterSemantic(os, p);  // maps to location
             os << ")\n";
         }
     }
@@ -330,6 +372,10 @@ void GLSLProgramWriter::writeOutParameters(std::ostream& os, Function* function,
             else if(p->getContent() == Parameter::SPC_POINTSPRITE_SIZE)
             {
                 p->_rename("gl_PointSize");
+            }
+            else if(p->getSemantic() == Parameter::SPS_LAYER)
+            {
+                p->_rename("gl_Layer");
             }
             else
             {

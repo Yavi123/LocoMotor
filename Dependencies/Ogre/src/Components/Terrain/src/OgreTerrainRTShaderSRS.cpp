@@ -7,11 +7,8 @@
 #include "OgrePass.h"
 #include "OgreShaderProgramSet.h"
 #include "OgreShaderParameter.h"
-#include "OgreMaterialSerializer.h"
-#include "OgreShaderGenerator.h"
 #include "OgreShaderFunction.h"
 #include "OgreShaderProgram.h"
-#include "OgreTerrainQuadTreeNode.h"
 #include "OgreTextureManager.h"
 
 namespace Ogre {
@@ -124,6 +121,7 @@ bool TerrainSurface::preAddToRenderState(const RenderState* renderState, Pass* s
 
     SamplerPtr clampSampler = TextureManager::getSingleton().createSampler();
     clampSampler->setAddressingMode(TAM_CLAMP);
+    clampSampler->setFiltering(FT_MIP, FO_NONE);
 
     auto tu = dstPass->createTextureUnitState();
     tu->setTexture(mTerrain->getTerrainNormalMap());

@@ -32,6 +32,7 @@ THE SOFTWARE.
 #include "OgreLogManager.h"
 #include "OgreStringConverter.h"
 #include "OgreBitwise.h"
+#include "OgreImage.h"
 
 #include "OgreRoot.h"
 #include "OgreRenderSystem.h"
@@ -69,15 +70,20 @@ namespace Ogre {
         mFace(face),
         mMipLevel(mipLevel)
     {
-        if(mUsage & TU_RENDERTARGET)
+        if(parentTexture->getUsage() & TU_RENDERTARGET)
         {
-            // Create render target for each slice
-            mSliceTRT.reserve(mDepth);
-            for(size_t zoffset=0; zoffset<mDepth; ++zoffset)
+            if (parentTexture->getUsage() & TU_TARGET_ALL_LAYERS)
             {
-                String name;
-                name = "rtt/"+StringConverter::toString((size_t)this) + "/" + parentTexture->getName();
+                depth = 1;
+                if(face > 0) // only one rendertarget for all layers
+                    return;
+            }
 
+            // Create render target for each slice
+            mSliceTRT.reserve(depth);
+            for(size_t zoffset=0; zoffset<depth; ++zoffset)
+            {
+                String name = getNameForRenderTexture(parentTexture->getName(), zoffset + face);
                 RenderTexture *trt = new D3D11RenderTexture(name, this, zoffset, mDevice);
                 mSliceTRT.push_back(trt);
                 Root::getSingleton().getRenderSystem()->attachRenderTarget(*trt);
@@ -272,11 +278,13 @@ namespace Ogre {
     //-----------------------------------------------------------------------------  
     void D3D11HardwarePixelBuffer::blitFromMemory(const PixelBox &src, const Box &dst)
     {
+        // D3D11 cannot scale while copying, so scale on the CPU
         if (src.getSize() != dst.getSize())
         {
-            OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, 
-                "D3D11 device cannot copy a subresource - source and dest size are not the same and they have to be the same in DX11.",
-                "D3D11HardwarePixelBuffer::blitFromMemory");
+            Image scaled(src.format, dst.getWidth(), dst.getHeight(), dst.getDepth());
+            Image::scale(src, scaled.getPixelBox());
+            blitFromMemory(scaled.getPixelBox(), dst); // recursive call
+            return;
         }
 
         // convert to pixelbuffer's native format if necessary
@@ -317,8 +325,20 @@ namespace Ogre {
         {
             D3D11_BOX dstBox = getSubresourceBox(dst);
             UINT dstSubresource = getSubresourceIndex(dst.front);
-            UINT srcRowPitch = PixelUtil::getMemorySize(src.getWidth(), 1, 1, src.format);
-            UINT srcDepthPitch = PixelUtil::getMemorySize(src.getWidth(), src.getHeight(), 1, src.format); // H * rowPitch is invalid for compressed formats
+
+            UINT srcRowPitch, srcDepthPitch;
+            if (PixelUtil::isCompressed(src.format))
+            {
+                // pitches in blocks - consecutive layout assumed
+                srcRowPitch   = PixelUtil::getMemorySize(src.getWidth(), 1, 1, src.format);
+                srcDepthPitch = PixelUtil::getMemorySize(src.getWidth(), src.getHeight(), 1, src.format);
+            }
+            else
+            {
+                size_t elemBytes = PixelUtil::getNumElemBytes(src.format);
+                srcRowPitch   = UINT(src.rowPitch * elemBytes);
+                srcDepthPitch = UINT(src.slicePitch * elemBytes);
+            }
 
             mDevice.GetImmediateContext()->UpdateSubresource(
                 mParentTexture->getTextureResource(), dstSubresource, &dstBox,
@@ -461,6 +481,11 @@ namespace Ogre {
         return mFace;
     }
     //-----------------------------------------------------------------------------    
+    UINT D3D11HardwarePixelBuffer::getMipLevel() const
+    {
+        return mMipLevel;
+    }
+    //-----------------------------------------------------------------------------
     void D3D11HardwarePixelBuffer::createStagingBuffer()
     {
         D3D11Texture *tex = static_cast<D3D11Texture*>(mParentTexture);

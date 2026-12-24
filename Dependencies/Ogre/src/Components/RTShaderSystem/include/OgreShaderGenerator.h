@@ -29,7 +29,6 @@ THE SOFTWARE.
 
 #include "OgreShaderPrerequisites.h"
 #include "OgreSingleton.h"
-#include "OgreFileSystemLayer.h"
 #include "OgreRenderObjectListener.h"
 #include "OgreSceneManager.h"
 #include "OgreShaderRenderState.h"
@@ -190,7 +189,7 @@ public:
     Tells if a given render state exists
     @param schemeName The scheme name to check.
     */
-    bool hasRenderState(const String& schemeName) const;
+    bool hasRenderState(const String& schemeName) const { return getScheme(schemeName); }
     
     /**
      Get render state of specific pass.
@@ -206,6 +205,20 @@ public:
     RenderState* getRenderState(const String& schemeName, const Material& mat, uint16 passIndex = 0)
     {
         return getRenderState(schemeName, mat.getName(), mat.getGroup(), passIndex);
+    }
+
+    /**
+    Get the fog mode the shaders of the given scheme were built for.
+
+    Unlike the active scene manager, this keeps the mode once a scene manager enabled it.
+    @param schemeName The scheme name to check.
+    */
+    FogMode getFogMode(const String& schemeName) const
+    {
+        if (auto scheme = getScheme(schemeName))
+            return scheme->mFogMode;
+
+        return FOG_NONE;
     }
 
     /** 
@@ -336,14 +349,18 @@ public:
     given scheme name.
     @param schemeName The scheme to invalidate.
     */
-    void invalidateScheme(const String& schemeName);
+    void invalidateScheme(const String& schemeName) const
+    {
+        if (auto scheme = getScheme(schemeName))
+            scheme->invalidate();
+    }
 
     /** 
     Validate a given scheme. This action will generate shader programs for all techniques of the
     given scheme name.
     @param schemeName The scheme to validate.
     */
-    bool validateScheme(const String& schemeName);
+    bool validateScheme(const String& schemeName) const;
     
     /** 
     Invalidate specific material scheme. This action will lead to shader regeneration of the technique belongs to the
@@ -352,7 +369,12 @@ public:
     @param materialName The material to invalidate.
     @param groupName The source group name. 
     */
-    void invalidateMaterial(const String& schemeName, const String& materialName, const String& groupName OGRE_RESOURCE_GROUP_INIT);
+    void invalidateMaterial(const String& schemeName, const String& materialName,
+                            const String& groupName OGRE_RESOURCE_GROUP_INIT) const
+    {
+        if (auto scheme = getScheme(schemeName))
+            scheme->invalidate(materialName, groupName);
+    }
 
     /// @overload
     void invalidateMaterial(const String& schemeName, const Material& mat)
@@ -367,10 +389,10 @@ public:
     @param materialName The material to validate.
     @param groupName The source group name. 
     */
-    bool validateMaterial(const String& schemeName, const String& materialName, const String& groupName OGRE_RESOURCE_GROUP_INIT);
+    bool validateMaterial(const String& schemeName, const String& materialName, const String& groupName OGRE_RESOURCE_GROUP_INIT) const;
 
     /// @overload
-    void validateMaterial(const String& schemeName, const Material& mat)
+    void validateMaterial(const String& schemeName, const Material& mat) const
     {
         validateMaterial(schemeName, mat.getName(), mat.getGroup());
     }
@@ -382,16 +404,22 @@ public:
 	@param materialName The material to invalidate.
 	@param groupName The source group name.
 	*/
-    void invalidateMaterialIlluminationPasses(const String& schemeName, const String& materialName, const String& groupName OGRE_RESOURCE_GROUP_INIT);
+    void invalidateMaterialIlluminationPasses(const String& schemeName, const String& materialName,
+                                              const String& groupName OGRE_RESOURCE_GROUP_INIT) const
+    {
+        if (auto scheme = getScheme(schemeName))
+            scheme->invalidateIlluminationPasses(materialName, groupName);
+    }
 
-	/**
+        /**
 	Validate specific material scheme. This action will generate shader programs illumination passes of the technique of the
 	given scheme name.
 	@param schemeName The scheme to validate.
 	@param materialName The material to validate.
 	@param groupName The source group name.
 	*/
-	bool validateMaterialIlluminationPasses(const String& schemeName, const String& materialName, const String& groupName OGRE_RESOURCE_GROUP_INIT);
+    bool validateMaterialIlluminationPasses(const String& schemeName, const String& materialName,
+                                            const String& groupName OGRE_RESOURCE_GROUP_INIT) const;
 
     /** 
     Return custom material Serializer of the shader generator.
@@ -441,6 +469,13 @@ public:
     /** Returns the scheme name used in the for RT shader generation by index
     */
     const String& getRTShaderScheme(size_t index) const;
+
+    /**
+     * Set whether the shaders should target the linear colour space - e.g. when rendering to
+     * a SRGB framebuffer.
+     */
+    void setTargetLinearColours(bool linear) { mTargetLinearColours = linear; }
+    bool getTargetLinearColours() const { return mTargetLinearColours; }
 
     /// mark the given texture unit as non-FFP
     static void _markNonFFP(const TextureUnitState* tu);
@@ -709,10 +744,12 @@ private:
         RenderState* getRenderState(const String& materialName, const String& groupName, unsigned short passIndex);
 
     protected:
+        friend class ShaderGenerator;
+
         /** Synchronize the current light settings of this scheme with the current settings of the scene. */
         void synchronizeWithLightSettings();
 
-        /** Synchronize the fog settings of this scheme with the current settings of the scene. */
+        /** Synchronize the fog mode this scheme builds its shaders for with the active scene manager. */
         void synchronizeWithFogSettings();
 
 
@@ -725,7 +762,7 @@ private:
         bool mOutOfDate;
         // The global render state of this scheme.
         std::unique_ptr<RenderState> mRenderState;
-        // Current fog mode.
+        // The fog mode the shaders of this scheme are built for.
         FogMode mFogMode;
     };
 
@@ -765,6 +802,8 @@ private:
 
     /** Destroy sub render state core extensions factories */
     void destroyBuiltinSRSFactories();
+
+    SGScheme* getScheme(const String& name) const;
 
     /** Create an instance of the SubRenderState based on script properties using the
     current sub render state factories.
@@ -840,8 +879,6 @@ private:
     std::unique_ptr<ProgramManager> mProgramManager;
     // Shader program writer manager.
     std::unique_ptr<ProgramWriterManager> mProgramWriterManager;
-    // File system layer manager.
-    FileSystemLayer* mFSLayer;
     // Material entries map.
     SGMaterialMap mMaterialEntriesMap;
     // Scheme entries map.
@@ -862,6 +899,7 @@ private:
     bool mCreateShaderOverProgrammablePass;
     // A flag to indicate finalizing
     bool mIsFinalizing;
+    bool mTargetLinearColours;
 
     uint32 ID_RT_SHADER_SYSTEM;
 

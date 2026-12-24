@@ -38,28 +38,14 @@ namespace Ogre {
     class _OgreGLExport GLFrameBufferObject : public GLFrameBufferObjectCommon
     {
     public:
-        GLFrameBufferObject(GLFBOManager *manager, uint fsaa);
+        GLFrameBufferObject(uint fsaa);
         ~GLFrameBufferObject();
 
         bool bind(bool recreateIfNeeded) override;
-
-        /** Swap buffers - only useful when using multisample buffers.
-        */
-        void swapBuffers();
-
-        /** This function acts very similar to @see GLFBORenderTexture::attachDepthBuffer
-            The difference between D3D & OGL is that D3D setups the DepthBuffer before rendering,
-            while OGL setups the DepthBuffer per FBO. So the DepthBuffer (RenderBuffer) needs to
-            be attached for OGL.
-        */
-        void attachDepthBuffer( DepthBuffer *depthBuffer );
-        void detachDepthBuffer();
-        
-        GLFBOManager *getManager() { return mManager; }
+        void swapBuffers() override;
+        void attachDepthBuffer( DepthBuffer *depthBuffer ) override;
+        void detachDepthBuffer() override;
     private:
-        GLFBOManager *mManager;
-        GLSurfaceDesc mMultisampleColourBuffer;
-
         void initialise() override;
     };
 

@@ -16,7 +16,10 @@ namespace RTShader
 const String SRS_COOK_TORRANCE_LIGHTING = "CookTorranceLighting";
 
 //-----------------------------------------------------------------------
-CookTorranceLighting::CookTorranceLighting() : mLightCount(0), mMRMapSamplerIndex(0), mLtcLUT1SamplerIndex(-1) {}
+CookTorranceLighting::CookTorranceLighting()
+    : mLightCount(0), mTexCoordSet(0), mMRMapSamplerIndex(0), mLtcLUT1SamplerIndex(-1), mTextureOcclusion(false)
+{
+}
 
 //-----------------------------------------------------------------------
 const String& CookTorranceLighting::getType() const { return SRS_COOK_TORRANCE_LIGHTING; }
@@ -29,19 +32,22 @@ bool CookTorranceLighting::createCpuSubPrograms(ProgramSet* programSet)
     Function* psMain = psProgram->getEntryPointFunction();
 
     vsProgram->addDependency(FFP_LIB_TRANSFORM);
+    vsProgram->addPreprocessorDefines("USE_LINEAR_COLOURS"); // in case vertex colours are used
 
     psProgram->addDependency(FFP_LIB_TRANSFORM);
     psProgram->addDependency(FFP_LIB_TEXTURING);
     psProgram->addDependency("SGXLib_CookTorrance");
-    psProgram->addPreprocessorDefines(StringUtil::format("LIGHT_COUNT=%d", mLightCount));
+    psProgram->addPreprocessorDefines(StringUtil::format("USE_LINEAR_COLOURS,LIGHT_COUNT=%d", mLightCount));
+    psProgram->setUseLinearColours(true);
 
     // Resolve texture coordinates.
-    auto vsOutTexcoord = vsMain->getOutputParameter(Parameter::SPC_TEXTURE_COORDINATE0, GCT_FLOAT2); // allow override by others
+    auto uvSet = Parameter::SPC_TEXTURE_COORDINATE0 + mTexCoordSet;
+    auto vsOutTexcoord = vsMain->getOutputParameter(uvSet, GCT_FLOAT2); // allow override by others
     ParameterPtr vsInTexcoord;
     if(!vsOutTexcoord)
     {
-        vsInTexcoord = vsMain->resolveInputParameter(Parameter::SPC_TEXTURE_COORDINATE0, GCT_FLOAT2);
-        vsOutTexcoord = vsMain->resolveOutputParameter(Parameter::SPC_TEXTURE_COORDINATE0, GCT_FLOAT2);
+        vsInTexcoord = vsMain->resolveInputParameter(uvSet, GCT_FLOAT2);
+        vsOutTexcoord = vsMain->resolveOutputParameter(uvSet, GCT_FLOAT2);
     }
     auto psInTexcoord = psMain->resolveInputParameter(vsOutTexcoord);
 
@@ -75,7 +81,7 @@ bool CookTorranceLighting::createCpuSubPrograms(ProgramSet* programSet)
 
     // insert after texturing
     auto vstage = vsMain->getStage(FFP_PS_COLOUR_BEGIN + 1);
-    auto fstage = psMain->getStage(FFP_PS_COLOUR_END + 50);
+    auto fstage = psMain->getStage(FFP_PS_PBR_LIGHTING_BEGIN);
 
     // Forward texture coordinates
     if(vsInTexcoord)
@@ -87,24 +93,30 @@ bool CookTorranceLighting::createCpuSubPrograms(ProgramSet* programSet)
     {
         auto worldViewITMatrix = vsProgram->resolveParameter(GpuProgramParameters::ACT_NORMAL_MATRIX);
         vstage.callBuiltin("mul", worldViewITMatrix, vsInNormal, vsOutNormal);
+        vstage.callBuiltin("normalize", vsOutNormal, vsOutNormal);
     }
 
     // add the lighting computation
-    auto mrparams = psMain->resolveLocalParameter(GCT_FLOAT2, "metalRoughness");
+    auto ormParams = psMain->resolveLocalParameter(GCT_FLOAT3, "ormParams");
+    fstage.assign(1.0f, Out(ormParams).x());
     if(!mMetalRoughnessMapName.empty())
     {
-        auto metalRoughnessSampler =
-            psProgram->resolveParameter(GCT_SAMPLER2D, "metalRoughnessSampler", mMRMapSamplerIndex);
-        auto mrSample = psMain->resolveLocalParameter(GCT_FLOAT4, "mrSample");
+        auto ormSampler =
+            psProgram->resolveParameter(GCT_SAMPLER2D, "ormSampler", mMRMapSamplerIndex);
+        auto ormSample = psMain->resolveLocalParameter(GCT_FLOAT4, "ormSample");
         // Roughness is stored in the 'g' channel, metallic is stored in the 'b' channel.
         // This layout intentionally reserves the 'r' channel for (optional) occlusion map data
-        fstage.sampleTexture(metalRoughnessSampler, psInTexcoord, mrSample);
-        fstage.assign(In(mrSample).mask(Operand::OPM_YZ), mrparams);
+        fstage.sampleTexture(ormSampler, psInTexcoord, ormSample);
+        fstage.assign(In(ormSample).mask(Operand::OPM_YZ), Out(ormParams).mask(Operand::OPM_YZ));
+        if(mTextureOcclusion)
+        {
+            fstage.assign(In(ormSample).x(), Out(ormParams).x());
+        }
     }
     else
     {
         auto specular = psProgram->resolveParameter(GpuProgramParameters::ACT_SURFACE_SPECULAR_COLOUR);
-        fstage.assign(In(specular).xy(), mrparams);
+        fstage.assign(In(specular).xy(), Out(ormParams).mask(Operand::OPM_YZ));
     }
 
     auto sceneCol = psProgram->resolveParameter(GpuProgramParameters::ACT_DERIVED_SCENE_COLOUR);
@@ -116,11 +128,11 @@ bool CookTorranceLighting::createCpuSubPrograms(ProgramSet* programSet)
 
     fstage.mul(In(diffuse).xyz(), In(outDiffuse).xyz(), baseColor);
     fstage.assign(Vector3(0), Out(outDiffuse).xyz());
-    fstage.assign(In(diffuse).w(), Out(outDiffuse).w()); // forward alpha
+    fstage.mul(In(diffuse).w(), In(outDiffuse).w(), Out(outDiffuse).w()); // forward alpha
 
-    fstage.callFunction("PBR_MakeParams", {In(baseColor), In(mrparams), InOut(pixelParams)});
+    fstage.callFunction("PBR_MakeParams", {In(baseColor), In(ormParams), InOut(pixelParams)});
 
-    fstage = psMain->getStage(FFP_PS_COLOUR_END + 60); // make gap to inject IBL here
+    fstage = psMain->getStage(FFP_PS_PBR_LIGHTING_END);
     if(mLightCount > 0)
     {
         auto lightPos = psProgram->resolveParameter(GpuProgramParameters::ACT_LIGHT_POSITION_VIEW_SPACE_ARRAY, mLightCount);
@@ -132,6 +144,11 @@ bool CookTorranceLighting::createCpuSubPrograms(ProgramSet* programSet)
         std::vector<Operand> params = {In(viewNormal),       In(viewPos),     In(sceneCol),          In(lightPos),
                                        In(lightDiffuse),     In(pointParams), In(lightDirView),      In(spotParams),
                                        In(pixelParams),      InOut(outDiffuse).xyz()};
+
+        if(auto lights = psMain->getLocalParameter("lights"))
+        {
+            params.insert(params.begin(), {In(lights)});
+        }
 
         if(mLtcLUT1SamplerIndex > -1)
         {
@@ -157,7 +174,10 @@ void CookTorranceLighting::copyFrom(const SubRenderState& rhs)
 {
     const CookTorranceLighting& rhsLighting = static_cast<const CookTorranceLighting&>(rhs);
     mMetalRoughnessMapName = rhsLighting.mMetalRoughnessMapName;
+    mSampler = rhsLighting.mSampler;
     mLightCount = rhsLighting.mLightCount;
+    mTexCoordSet = rhsLighting.mTexCoordSet;
+    mTextureOcclusion = rhsLighting.mTextureOcclusion;
 }
 
 //-----------------------------------------------------------------------
@@ -168,14 +188,30 @@ bool CookTorranceLighting::preAddToRenderState(const RenderState* renderState, P
 
     mLightCount = renderState->getLightCount();
 
+	// Case this pass should run once per light(s) -> override the light policy.
+	if (srcPass->getIteratePerLight())
+	{
+		mLightCount = srcPass->getLightCountPerIteration();
+	}
+
+	if(srcPass->getMaxSimultaneousLights() == 0)
+	{
+		mLightCount = 0;
+	}
+
     if(renderState->haveAreaLights())
         mLtcLUT1SamplerIndex = ensureLtcLUTPresent(dstPass);
+
+    srcPass->setShadingMode(SO_PHONG); // signal per-pixel lighting
 
     if(mMetalRoughnessMapName.empty())
         return true;
 
     dstPass->createTextureUnitState(mMetalRoughnessMapName);
     mMRMapSamplerIndex = dstPass->getNumTextureUnitStates() - 1;
+
+    if(mSampler)
+        dstPass->getTextureUnitState(mMRMapSamplerIndex)->setSampler(mSampler);
 
     return true;
 }
@@ -187,39 +223,84 @@ bool CookTorranceLighting::setParameter(const String& name, const String& value)
         mMetalRoughnessMapName = value;
         return true;
     }
+    else if (name == "texture_occlusion")
+    {
+        return StringConverter::parse(value, mTextureOcclusion);
+    }
+    else if (name == "tex_coord_set")
+    {
+        return StringConverter::parse(value, mTexCoordSet);
+    }
 
     return false;
+}
+
+void CookTorranceLighting::setParameter(const String& name, const Any& value)
+{
+    if (name == "sampler")
+    {
+        mSampler = any_cast<SamplerPtr>(value);
+        return;
+    }
+
+    SubRenderState::setParameter(name, value);
 }
 
 //-----------------------------------------------------------------------
 const String& CookTorranceLightingFactory::getType() const { return SRS_COOK_TORRANCE_LIGHTING; }
 
 //-----------------------------------------------------------------------
-SubRenderState* CookTorranceLightingFactory::createInstance(ScriptCompiler* compiler, PropertyAbstractNode* prop,
-                                                            Pass* pass, SGScriptTranslator* translator)
+SubRenderState* CookTorranceLightingFactory::createInstance(const ScriptProperty& prop, Pass* pass,
+                                                            SGScriptTranslator* translator)
 {
-    if (prop->name == "lighting_stage" && prop->values.size() >= 1)
+    if (prop.name == "lighting_stage" && prop.values.size() >= 1)
     {
-        String strValue;
-        AbstractNodeList::const_iterator it = prop->values.begin();
-
         // Read light model type.
-        if ((*it++)->getString()!= "metal_roughness")
+        if (prop.values[0] != "metal_roughness")
             return NULL;
 
         auto subRenderState = createOrRetrieveInstance(translator);
 
-        if(prop->values.size() < 3)
+        if(prop.values.size() < 3)
             return subRenderState;
 
-        if ((*it++)->getString() != "texture")
+        if (prop.values[1] != "texture")
         {
-            compiler->addError(ScriptCompiler::CE_INVALIDPARAMETERS, prop->file, prop->line);
+            translator->emitError(prop.values[1]);
             return subRenderState;
         }
 
-        if(!subRenderState->setParameter("texture", (*it++)->getString()))
-            compiler->addError(ScriptCompiler::CE_INVALIDPARAMETERS, prop->file, prop->line);
+        if(!subRenderState->setParameter("texture", prop.values[2]))
+            translator->emitError();
+
+        // Parse the remaining (optional) arguments. "occlusion" may appear
+        // anywhere after the texture name; the others are positional.
+        size_t pos = 3;
+        for (size_t i = 3; i < prop.values.size(); ++i)
+        {
+            if (prop.values[i] == "occlusion")
+            {
+                subRenderState->setParameter("texture_occlusion", "true");
+                continue;
+            }
+
+            switch (pos++)
+            {
+            case 3:
+                if (auto sampler = TextureManager::getSingleton().getSampler(prop.values[i]))
+                    subRenderState->setParameter("sampler", sampler);
+                else
+                    translator->emitError();
+                break;
+            case 4:
+                if(!subRenderState->setParameter("tex_coord_set", prop.values[i]))
+                    translator->emitError();
+                break;
+            default:
+                translator->emitError(prop.values[i]);
+                break;
+            }
+        }
 
         return subRenderState;
     }
@@ -239,6 +320,8 @@ void CookTorranceLightingFactory::writeInstance(MaterialSerializer* ser, SubRend
         return;
     ser->writeValue("texture");
     ser->writeValue(ctSubRenderState->getMetalRoughnessMapName());
+    if(ctSubRenderState->getTextureOcclusion())
+        ser->writeValue("occlusion");
 }
 
 //-----------------------------------------------------------------------

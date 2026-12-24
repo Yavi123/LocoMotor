@@ -142,8 +142,8 @@ namespace Ogre
         destroyGpuVertexData();
         destroyGpuIndexData();
 
-        for (LodLevelList::iterator i = mLodLevels.begin(); i != mLodLevels.end(); ++i)
-            OGRE_DELETE *i;
+        for (auto& l : mLodLevels)
+            OGRE_DELETE l;
 
         OGRE_DELETE mVertexDataRecord;
     }
@@ -324,8 +324,8 @@ namespace Ogre
             if (rect.left <= mOffsetX && rect.right > mBoundaryX
                 && rect.top <= mOffsetY && rect.bottom > mBoundaryY)
             {
-                for (LodLevelList::iterator i = mLodLevels.begin(); i != mLodLevels.end(); ++i)
-                    (*i)->calcMaxHeightDelta = 0.0;
+                for (auto& l : mLodLevels)
+                    l->calcMaxHeightDelta = 0.0;
             }
 
             // pass on to children
@@ -349,7 +349,11 @@ namespace Ogre
                 // Apply the delta to all LODs equal or lower detail to lod
                 LodLevelList::iterator i = mLodLevels.begin();
                 std::advance(i, lod - mBaseLod);
-                (*i)->calcMaxHeightDelta = std::max((*i)->calcMaxHeightDelta, delta);
+                // The stored delta is signed so it can morph vertices in either
+                // direction. The LOD error metric however is a magnitude: a
+                // coarse triangle that lies below a hill produces negative
+                // deltas and must still constrain the LOD choice.
+                (*i)->calcMaxHeightDelta = std::max((*i)->calcMaxHeightDelta, Math::Abs(delta));
             }
 
             // pass on to children
@@ -358,7 +362,7 @@ namespace Ogre
                 for (int i = 0; i < 4; ++i)
                 {
                     mChildren[i]->notifyDelta(x, y, lod, delta);
-                                }
+                }
             }
 
         }

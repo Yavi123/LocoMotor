@@ -29,6 +29,7 @@ THE SOFTWARE.
 
 #if OGRE_NO_ZIP_ARCHIVE == 0
 #include <zip.h>
+#include "OgreFileSystemUtil.h"
 
 namespace Ogre {
 namespace {
@@ -160,8 +161,10 @@ namespace {
         OGRE_LOCK_AUTO_MUTEX;
         String lookUpFileName = filename;
 
-        bool open = zip_entry_open(mZipFile, lookUpFileName.c_str(), OGRE_RESOURCEMANAGER_STRICT) == 0;
-#if !OGRE_RESOURCEMANAGER_STRICT
+#if OGRE_RESOURCEMANAGER_STRICT
+        bool open = zip_entry_opencasesensitive(mZipFile, lookUpFileName.c_str()) == 0;
+#else
+        bool open = zip_entry_open(mZipFile, lookUpFileName.c_str()) == 0;
         if (!open) // Try if we find the file
         {
             String basename, path;
@@ -171,7 +174,7 @@ namespace {
             {
                 Ogre::FileInfo info = fileNfo->at(0);
                 lookUpFileName = info.path + info.basename;
-                open = zip_entry_open(mZipFile, lookUpFileName.c_str(), OGRE_RESOURCEMANAGER_STRICT) == 0;
+                open = zip_entry_open(mZipFile, lookUpFileName.c_str()) == 0;
             }
         }
 #endif
@@ -182,10 +185,23 @@ namespace {
         }
 
         // Construct & return stream
-        auto ret = std::make_shared<MemoryDataStream>(lookUpFileName, zip_entry_size(mZipFile));
+        size_t entrySize = zip_entry_size(mZipFile);
+        size_t compSize  = zip_entry_comp_size(mZipFile);
+        // repetitive log files have a typical ratio of ~50:1, XML 30:1, images 5:1
+        const size_t MAX_RATIO = 100;
+        if ((entrySize > 0 && (compSize == 0 || entrySize / compSize > MAX_RATIO)) || compSize > mBuffer->size())
+        {
+            zip_entry_close(mZipFile);
+            OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS,
+                        "zip entry has suspicious compression ratio (possible decompression bomb): " + lookUpFileName);
+        }
+        auto ret = std::make_shared<MemoryDataStream>(lookUpFileName, entrySize, true, true);
 
         if(zip_entry_noallocread(mZipFile, ret->getPtr(), ret->size()) < 0)
+        {
+            zip_entry_close(mZipFile);
             OGRE_EXCEPT(Exception::ERR_FILE_NOT_FOUND, "could not read "+lookUpFileName);
+        }
         zip_entry_close(mZipFile);
 
         return ret;
@@ -233,13 +249,14 @@ namespace {
         // If pattern contains a directory name, do a full match
         bool full_match = (pattern.find ('/') != String::npos) ||
                           (pattern.find ('\\') != String::npos);
+        // this "flattens" the zip, so "*txt" will find all txt files, even in subdirs
         bool wildCard = pattern.find('*') != String::npos;
             
         for (auto& f : mFileList)
             if ((dirs == (f.compressedSize == size_t (-1))) &&
-                (recursive || full_match || wildCard))
-                // Check basename matches pattern (zip is case insensitive)
-                if (StringUtil::match(full_match ? f.filename : f.basename, pattern, false))
+                (recursive || full_match || wildCard || f.path.empty()))
+                // Check basename matches pattern
+                if (StringUtil::match(full_match ? f.filename : f.basename, pattern, isCaseSensitive()))
                     ret->push_back(f.filename);
 
         return ret;
@@ -253,13 +270,14 @@ namespace {
         // If pattern contains a directory name, do a full match
         bool full_match = (pattern.find ('/') != String::npos) ||
                           (pattern.find ('\\') != String::npos);
+        // this "flattens" the zip, so "*txt" will find all txt files, even in subdirs
         bool wildCard = pattern.find('*') != String::npos;
 
         for (auto& f : mFileList)
             if ((dirs == (f.compressedSize == size_t (-1))) &&
-                (recursive || full_match || wildCard))
-                // Check name matches pattern (zip is case insensitive)
-                if (StringUtil::match(full_match ? f.filename : f.basename, pattern, false))
+                (recursive || full_match || wildCard || f.path.empty()))
+                // Check name matches pattern
+                if (StringUtil::match(full_match ? f.filename : f.basename, pattern, isCaseSensitive()))
                     ret->push_back(f);
 
         return ret;
@@ -286,18 +304,7 @@ namespace {
     {
         // Zziplib doesn't yet support getting the modification time of individual files
         // so just check the mod time of the zip itself
-        struct stat tagStat;
-        bool ret = (stat(mName.c_str(), &tagStat) == 0);
-
-        if (ret)
-        {
-            return tagStat.st_mtime;
-        }
-        else
-        {
-            return 0;
-        }
-
+        return FileSystemUtil::getFileModifiedTime(mName);
     }
     //-----------------------------------------------------------------------
     //  ZipArchiveFactory

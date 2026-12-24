@@ -28,6 +28,8 @@ THE SOFTWARE.
 #include "PixelFormatTests.h"
 #include <cstdlib>
 #include <iomanip>
+#include "OgreBitwise.h"
+#include "OgreException.h"
 
 
 // Register the test suite
@@ -78,33 +80,51 @@ TEST_F(PixelFormatTests,IntegerPackUnpack)
 TEST_F(PixelFormatTests,FloatPackUnpack)
 {
     // Float32
-    float data[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+    ColourValue src{0.99999f, -0.9999f, 1.49999f, 1.99999f};
     float r,g,b,a;
-    PixelUtil::unpackColour(&r, &g, &b, &a, PF_FLOAT32_RGBA, data);
-    EXPECT_EQ(r, 1.0f);
-    EXPECT_EQ(g, 2.0f);
-    EXPECT_EQ(b, 3.0f);
-    EXPECT_EQ(a, 4.0f);
+    PixelUtil::unpackColour(&r, &g, &b, &a, PF_FLOAT32_RGBA, src.ptr());
+    EXPECT_EQ(src, ColourValue(r, g, b, a));
 
     // Float16
-    setupBoxes(PF_A8B8G8R8, PF_FLOAT16_RGBA);
-    mDst2.format = PF_A8B8G8R8;
-    unsigned int eob = mSrc.getWidth()*4;
+    ColourValue  ref{1.0f, -1.0f, 1.5f, 2.0f}; // conversion to float16 should round to nearest
+    uint16 data2[4];
+    ColourValue  dst;
 
-    PixelUtil::bulkPixelConversion(mSrc, mDst1);
-    PixelUtil::bulkPixelConversion(mDst1, mDst2);
+    PixelUtil::bulkPixelConversion(src.ptr(), PF_FLOAT32_RGBA, data2, PF_FLOAT16_RGBA, 1);
+    PixelUtil::bulkPixelConversion(data2, PF_FLOAT16_RGBA, dst.ptr(), PF_FLOAT32_RGBA, 1);
 
-    // Locate errors
-    std::stringstream s;
-    unsigned int x;
-    for(x=0; x<eob; x++) {
-        if(mTemp2[x] != mRandomData[x])
-            s << std::hex << std::setw(2) << std::setfill('0') << (unsigned int) mRandomData[x]
-              << "!= " << std::hex << std::setw(2) << std::setfill('0') << (unsigned int) mTemp2[x] << " ";
-    }
+    EXPECT_EQ(dst, ref);
+}
+//--------------------------------------------------------------------------
+TEST_F(PixelFormatTests,FloatGRChannelOrder)
+{
+    // red is the first channel in memory, as in PF_SHORT_GR and RG16F/RG32F
+    ColourValue src(0.25, 0.75, 0, 1);
 
-    // src and dst2 should match
-    EXPECT_TRUE(memcmp(mSrc.data, mDst2.data, eob) == 0) << "PF_FLOAT16_RGBA<->PF_A8B8G8R8 conversion was not lossless "+s.str();
+    float data32[2];
+    PixelUtil::packColour(src, PF_FLOAT32_GR, data32);
+    EXPECT_EQ(data32[0], 0.25f);
+    EXPECT_EQ(data32[1], 0.75f);
+
+    uint16 data16[2];
+    PixelUtil::packColour(src, PF_FLOAT16_GR, data16);
+    EXPECT_EQ(Bitwise::halfToFloat(data16[0]), 0.25f);
+    EXPECT_EQ(Bitwise::halfToFloat(data16[1]), 0.75f);
+
+    ColourValue dst;
+    PixelUtil::unpackColour(dst, PF_FLOAT32_GR, data32);
+    EXPECT_EQ(dst, src);
+    PixelUtil::unpackColour(dst, PF_FLOAT16_GR, data16);
+    EXPECT_EQ(dst, src);
+}
+//--------------------------------------------------------------------------
+TEST_F(PixelFormatTests,WideFormatsNotPacked)
+{
+    // more than 32 bits per pixel, must not be silently skipped
+    uint16 data[4] = {};
+    ColourValue dst;
+    EXPECT_THROW(PixelUtil::packColour(ColourValue::White, PF_R16G16B16A16_SNORM, data), UnimplementedException);
+    EXPECT_THROW(PixelUtil::unpackColour(dst, PF_R16G16B16A16_SNORM, data), UnimplementedException);
 }
 //--------------------------------------------------------------------------
 // Pure 32 bit float precision brute force pixel conversion; for comparison

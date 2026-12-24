@@ -91,11 +91,14 @@ void LocoMotor::Graphics::GraphicsManager::Release() {
 }
 
 std::string LocoMotor::Graphics::GraphicsManager::initialize() {
+
 	try {
 		_root = new Ogre::Root();
 	}
-	catch (...) {
-		return "Error while constructing internal ogre library";
+	catch (Ogre::Exception e) {
+		delete _root;
+		_root = nullptr;
+		return "Error while constructing internal ogre library: \n\t" + e.getDescription() + "\n\t@" + e.getFile() + ": " + std::to_string(e.getLine());
 	}
 
 	if (!OverlayManager::Init()) {
@@ -427,11 +430,10 @@ void GraphicsManager::shutdown() {
 	}
 	_sceneNodes.clear();
 
-	// Restore default scheme.
-	Ogre::MaterialManager::getSingleton().setActiveScheme(Ogre::MaterialManager::DEFAULT_SCHEME_NAME);
-
 	// Unregister the material manager listener.
 	if (_mMaterialMgrListener != nullptr) {
+	// Restore default scheme.
+		Ogre::MaterialManager::getSingleton().setActiveScheme(Ogre::MaterialManager::DEFAULT_SCHEME_NAME);
 		Ogre::MaterialManager::getSingleton().removeListener((Ogre::MaterialManager::Listener*) _mMaterialMgrListener);
 		delete _mMaterialMgrListener;
 		_mMaterialMgrListener = nullptr;
@@ -463,7 +465,8 @@ void GraphicsManager::shutdown() {
 		_mWindow.native = nullptr;
 	}
 
-	OverlayManager::Release();
+	if (OverlayManager::GetInstance() != nullptr)
+		OverlayManager::Release();
 
 	delete _root;
 	_root = nullptr;
@@ -514,6 +517,59 @@ Ogre::SceneManager* LocoMotor::Graphics::GraphicsManager::getOgreSceneManager() 
 		return nullptr;
 	}
 	return _activeScene;
+}
+
+MOTOR_API int LocoMotor::Graphics::GraphicsManager::ShowPopUpWindow(int type, std::string msg) {
+	const SDL_MessageBoxButtonData buttons[] = {
+		{0, 1, "Close Game" },
+		{0, 0, "Ok" },
+
+	};
+	const SDL_MessageBoxButtonData buttons2[] = {
+		{0, 1, "Close Game" },
+
+	};
+	const SDL_MessageBoxColorScheme colorScheme = { {0, 29, 112} };
+
+
+	SDL_MessageBoxData messageBoxData;
+	if (type == 0) {
+		messageBoxData = {
+			SDL_MESSAGEBOX_INFORMATION,
+			NULL,
+			"Info",
+			msg.c_str(),
+			SDL_arraysize(buttons),
+			buttons,
+			&colorScheme
+		};
+	}
+	else if (type == 1) {
+		messageBoxData = {
+			SDL_MESSAGEBOX_WARNING,
+			NULL,
+			"Warning",
+			msg.c_str(),
+			SDL_arraysize(buttons),
+			buttons,
+			&colorScheme
+		};
+	}
+	else {
+		messageBoxData = {
+			SDL_MESSAGEBOX_ERROR,
+			NULL,
+			"Error",
+			msg.c_str(),
+			SDL_arraysize(buttons2),
+			buttons2,
+			&colorScheme
+		};
+	}
+	int butId = -1;
+	SDL_ShowMessageBox(&messageBoxData, &butId);
+
+	return butId;
 }
 
 void LocoMotor::Graphics::GraphicsInitData::readFromJson(const Json::JSONObject& json)

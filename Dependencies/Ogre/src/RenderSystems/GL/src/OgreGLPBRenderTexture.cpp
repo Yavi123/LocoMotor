@@ -27,21 +27,18 @@ THE SOFTWARE.
 */
 #include "OgreGLPBRenderTexture.h"
 #include "OgreGLContext.h"
-#include "OgreGLPixelFormat.h"
-#include "OgreLogManager.h"
-#include "OgreStringConverter.h"
-#include "OgreRoot.h"
 #include "OgreGLHardwarePixelBuffer.h"
 #include "OgreGLNativeSupport.h"
 
 namespace Ogre {
 //-----------------------------------------------------------------------------  
     GLPBRenderTexture::GLPBRenderTexture(GLPBRTTManager *manager, const String &name, 
-        const GLSurfaceDesc &target, bool writeGamma, uint fsaa):
-        GLRenderTexture(name, target, writeGamma, fsaa),
+        const GLSurfaceDesc &target, bool writeGamma):
+        GLRenderTexture(name, target, writeGamma),
         mManager(manager)
     {
         mPBFormat = PixelUtil::getComponentType(target.buffer->getFormat());
+        mDepthBufferPoolId = RBP_NONE; // not poolable
         
         mManager->requestPBuffer(mPBFormat, mWidth, mHeight);
     }
@@ -88,9 +85,9 @@ namespace Ogre {
     }
 
     RenderTexture *GLPBRTTManager::createRenderTexture(const String &name, 
-        const GLSurfaceDesc &target, bool writeGamma, uint fsaa)
+        const GLSurfaceDesc &target, bool writeGamma)
     {
-        return new GLPBRenderTexture(this, name, target, writeGamma, fsaa);
+        return new GLPBRenderTexture(this, name, target, writeGamma);
     }
     
     bool GLPBRTTManager::checkFormat(PixelFormat format) 

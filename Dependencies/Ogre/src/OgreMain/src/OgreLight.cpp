@@ -44,7 +44,7 @@ namespace Ogre {
         mSpecular(ColourValue::Black),
         mSpotOuter(Degree(40.0f)),
         mSpotInner(Degree(30.0f)),
-        mSpotFalloff(1.0f),
+        mSpotFalloff(2.0f),
         mSpotNearClip(0.0f),
         mAttenuation(100000.f, 1.f, 0.f, 0.f),
         mShadowFarDist(0),
@@ -879,7 +879,7 @@ namespace Ogre {
         const NameValuePairList* params)
     {
 
-        Light* light = OGRE_NEW Light(name);
+        std::unique_ptr<Light> light(OGRE_NEW Light(name));
  
         if(params)
         {
@@ -943,6 +943,6 @@ namespace Ogre {
                 light->setSpotlightFalloff(StringConverter::parseReal(ni->second));
         }
 
-        return light;
+        return light.release();
     }
 } // Namespace
