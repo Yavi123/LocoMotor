@@ -15,6 +15,7 @@
 #include "AudioListener.h"
 #include "Camera.h"
 #include "MeshRenderer.h"
+#include "Light.h"
 #include "ParticleSystem.h"
 #include "Rigidbody.h"
 #include "UIImage.h"
@@ -53,6 +54,7 @@ bool Engine::Init() {
 	assert(_instance == nullptr);
 	_instance = new Engine();
 	if (!_instance->init()) {
+		Engine::Release();
 		delete _instance;
 		_instance = nullptr;
 		return false;
@@ -148,6 +150,7 @@ bool Engine::init() {
 	cmpFac->registerComponent<AudioListener>("AudioListener");
 	cmpFac->registerComponent<Camera>("Camera");
 	cmpFac->registerComponent<MeshRenderer>("MeshRenderer");
+	cmpFac->registerComponent<Light>("Light");
 	cmpFac->registerComponent<ParticleSystem>("ParticleSystem");
 	cmpFac->registerComponent<RigidBody>("RigidBody");
 	cmpFac->registerComponent<Transform>("Transform");
@@ -254,6 +257,16 @@ Engine* LocoMotor::Engine::GetInstance() {
 
 void LocoMotor::Engine::Release() {
 	assert(_instance != nullptr);
+
+	SceneManager::Release();
+	Input::InputManager::Release();
+	ComponentsFactory::Release();
+	Physics::PhysicsManager::Release();
+	Audio::AudioManager::Release();
+	Scripting::ScriptManager::Release();
+	Graphics::GraphicsManager::Release();
+	Platform::Release();
+
 	delete _instance;
 	_instance = nullptr;
 }
@@ -297,7 +310,7 @@ bool Engine::mainLoop() {
 	const float fixedTimeStep = 16.666f;
 	float fixedTime = 0.f;
 	while (!_exit) {
-		if (_scnManager->getActiveScene() == nullptr) {
+		if (!_scnManager->hasLoadedScene()) {
 			std::cerr << "\033[1;31m" << "No scene has been loaded. Exiting now" << "\033[0m" << std::endl;
 			_exit = true;
 			break;
@@ -329,15 +342,6 @@ bool Engine::mainLoop() {
 			_exit = true;
 		}
 	}
-
-	SceneManager::Release();
-	Input::InputManager::Release();
-	ComponentsFactory::Release();
-	Physics::PhysicsManager::Release();
-	Audio::AudioManager::Release();
-	Scripting::ScriptManager::Release();
-	Graphics::GraphicsManager::Release();
-	Platform::Release();
 	
 	return true;
 }

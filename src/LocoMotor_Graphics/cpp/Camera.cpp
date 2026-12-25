@@ -6,6 +6,7 @@
 #include "GameObject.h"
 #include "Transform.h"
 #include <OgreRenderWindow.h>
+#include <OgreRTShaderSystem.h>
 #include <iostream>
 
 
@@ -107,8 +108,10 @@ void LocoMotor::Camera::init()
 	_node->attachObject(_mCamera);
 	_target = nullptr;
 	_offset = Vector3();
+
 	_vp = _man->getRenderWindow()->addViewport(_mCamera, 0);
 	_vp->setBackgroundColour(Ogre::ColourValue(0.6f, 0.7f, 0.8f));
+	_vp->setMaterialScheme(Ogre::RTShader::ShaderGenerator::DEFAULT_SCHEME_NAME);
 }
 void LocoMotor::Camera::onEnable()
 {

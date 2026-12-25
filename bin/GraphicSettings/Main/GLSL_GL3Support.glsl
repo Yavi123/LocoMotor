@@ -4,6 +4,32 @@
 
 // @public-api
 
+#if defined(OGRE_FRAGMENT_SHADER) && (defined(OGRE_GLSLES) || defined(VULKAN))
+// define default precisions for ES fragement shaders
+precision mediump float;
+// fp16 safe code paths are needed
+#define OGRE_RELAXED_PRECISION
+
+#if __VERSION__ > 100
+precision lowp sampler2DArray;
+precision lowp sampler2DShadow;
+precision lowp sampler3D;
+#endif
+#endif
+
+// GL_EXT_shader_explicit_arithmetic_types polyfill
+#if defined(VULKAN) || defined(OGRE_GLSLES) && (!defined(OGRE_FRAGMENT_SHADER) || __VERSION__ > 100)
+#define float32_t highp float
+#define f32vec2 highp vec2
+#define f32vec3 highp vec3
+#define f32vec4 highp vec4
+#else
+#define float32_t float
+#define f32vec2 vec2
+#define f32vec3 vec3
+#define f32vec4 vec4
+#endif
+
 #if __VERSION__ == 100
 mat2 transpose(mat2 m)
 {
@@ -68,7 +94,7 @@ mat4 transpose(mat4 m)
 OUT(vec4 FragColor, 0)
 #endif
 
-#ifdef VULKAN
+#ifdef OGRE_GLSLANG
 
 #ifdef OGRE_VERTEX_SHADER
 #define OGRE_UNIFORMS_BEGIN layout(binding = 0, row_major) uniform OgreUniforms {

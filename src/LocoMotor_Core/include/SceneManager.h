@@ -28,6 +28,11 @@ namespace LocoMotor {
 			return _activeScene;
 		}
 
+		// En la primera iteracion da error no esta asignada esta variable
+		MOTOR_API bool hasLoadedScene() const {
+			return _activeScene != nullptr || _toStart != nullptr;
+		}
+
 		/// @brief Loads a scene form the given file
 		/// @param path Path to a .lua file defining the scene
 		/// @param name Name of the scene inside the Lua file

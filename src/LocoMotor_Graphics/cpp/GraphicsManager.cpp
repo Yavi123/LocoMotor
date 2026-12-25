@@ -9,6 +9,7 @@
 #include <OgreViewport.h>
 #include <OgreMaterialManager.h>
 #include <OgreSceneNode.h>
+#include <OgreRTShaderSystem.h>
 //SDL includes
 #include <SDL.h>
 #include <SDL_video.h>
@@ -134,6 +135,10 @@ void GraphicsManager::createScene(std::string name) {
 	Ogre::SceneManager* sM = _root->createSceneManager();
 	sM->createStaticGeometry(sM->getName() + "_static");
 
+	sM->setShadowTechnique(Ogre::SHADOWTYPE_TEXTURE_ADDITIVE_INTEGRATED); //SHADOWTYPE_STENCIL_ADDITIVE, SHADOWTYPE_TEXTURE_ADDITIVE_INTEGRATED
+	sM->setShadowFarDistance(20.0f);
+	sM->setShadowTextureSettings(1024, 2, Ogre::PF_DEPTH16);
+
 	_scenes.insert({ name, sM });
 	if (_activeScene == nullptr)
 		setActiveScene(name);
@@ -147,8 +152,8 @@ bool GraphicsManager::render() {
 		_root->renderOneFrame();
 	}
 	catch (Ogre::Exception o) {
-		// Se que este mensaje de error es una mierda no se como explicar en una linea todo lo que ocurre ;-;
-		std::cerr << "\033[1;31m" << "Couldn't render scene: Ogre Exception -> " << o.getDescription().c_str() << "\033[0m" << std::endl;
+		std::cerr << "\033[1;31m" << "Couldn't render scene: Ogre Exception -> " << o.getDescription() << " @ " << o.getFile()
+			<< ":" << o.getLine() << "\033[0m" << std::endl;
 		return false;
 	}
 	return true;
@@ -170,7 +175,6 @@ void GraphicsManager::setActiveScene(std::string name) {
 			_nodeRoot = it->second->getRootSceneNode();
 
 			it->second->addRenderQueueListener(OverlayManager::GetInstance()->getOgreSystem());
-
 			return;
 		}
 	}
@@ -246,6 +250,8 @@ void LocoMotor::Graphics::GraphicsManager::deactivateScene(std::string name) {
 		if (it->first == name) {
 
 			_sceneNodes.clear();
+			it->second->setShadowTechnique(Ogre::SHADOWTYPE_NONE);
+
 			it->second->destroyAllCameras();
 			it->second->destroyAllParticleSystems();
 			it->second->destroyAllAnimations();
@@ -295,18 +301,23 @@ void GraphicsManager::loadResources() {
 
 	const Ogre::ResourceGroupManager::LocationList genLocs = Ogre::ResourceGroupManager::getSingleton().getResourceLocationList(sec_name);
 
-	std::string mRTShaderLibPath = arch_name + "/RTShaderLib";
-	Ogre::ResourceGroupManager::getSingleton().addResourceLocation(mRTShaderLibPath + "/materials" , type_name , sec_name);
+	Ogre::ResourceGroupManager::getSingleton().addResourceLocation(arch_name + "/RTShaderLib" , type_name , sec_name);
+	Ogre::ResourceGroupManager::getSingleton().addResourceLocation(arch_name + "/Main" , type_name , sec_name);
 
-	Ogre::ResourceGroupManager::getSingleton().addResourceLocation(mRTShaderLibPath + "/GLSL" , type_name , sec_name);
 
-	Ogre::MaterialManager::getSingleton().setActiveScheme(Ogre::MaterialManager::DEFAULT_SCHEME_NAME);
+	auto* matMgr = &Ogre::MaterialManager::getSingleton();
+	matMgr->setActiveScheme(Ogre::RTShader::ShaderGenerator::DEFAULT_SCHEME_NAME);
 
 	if (Ogre::RTShader::ShaderGenerator::initialize()) {
 		_mShaderGenerator = Ogre::RTShader::ShaderGenerator::getSingletonPtr();
 
-		if (mRTShaderLibPath.empty())
-			return;
+		//_mShaderGenerator->setShaderCachePath("RTShaderCache");
+
+		auto* scheme = _mShaderGenerator->getRenderState(Ogre::RTShader::ShaderGenerator::DEFAULT_SCHEME_NAME);
+
+		auto* sm = _mShaderGenerator->createSubRenderState(Ogre::RTShader::SRS_SHADOW_MAPPING);
+		//sm->setParameter("light_count", std::to_string(3));
+		scheme->addTemplateSubRenderState(sm);
 
 		// Create and register the material manager listener if it doesn't exist yet.
 		if (!_mMaterialMgrListener) {
@@ -392,7 +403,7 @@ bool GraphicsManager::initWindow(std::string name) {
 
 	if (savedVSyncValue > 0) {
 		miscParams["vsync"] = "Yes";
-		miscParams["vsync_count"] = "savedVSyncValue";
+		miscParams["vsyncInterval"] = std::to_string(savedVSyncValue);
 	}
 	else {
 		miscParams["vsync"] = "No";
@@ -415,7 +426,8 @@ bool GraphicsManager::initWindow(std::string name) {
 	try {
 		loadResources();
 	}
-	catch (...) {
+	catch (Ogre::Exception e) {
+		std::cerr << "\033[1;31m" << e.getDescription() << "\033[0m" << std::endl;
 		return false;
 	}
 
