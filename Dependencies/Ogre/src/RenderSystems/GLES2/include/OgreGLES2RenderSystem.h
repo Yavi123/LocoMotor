@@ -121,7 +121,7 @@ namespace Ogre {
 
             RenderSystemCapabilities* createRenderSystemCapabilities() const override;
 
-            void initialiseFromRenderSystemCapabilities(RenderSystemCapabilities* caps, RenderTarget* primary) override;
+            void initialiseFromRenderSystemCapabilities(RenderSystemCapabilities* caps, RenderTarget* = NULL) override;
 
             void shutdown(void) override;
 
@@ -135,8 +135,6 @@ namespace Ogre {
             /// @copydoc RenderSystem::createMultiRenderTarget
             MultiRenderTarget * createMultiRenderTarget(const String & name) override;
 
-
-            void destroyRenderWindow(const String& name) override;
 
             // -----------------------------
             // Low-level overridden members
@@ -194,15 +192,15 @@ namespace Ogre {
              GLContext.
              */
             void _unregisterContext(GLContext *context) override;
-            /** Switch GL context, dealing with involved internal cached states too
-             */
-            void _switchContext(GLContext *context);
+            void _switchContext(GLContext *context) override;
             void _oneTimeContextInitialization() override;
             void initialiseContext(RenderWindow* primary);
             /**
              * Set current render target to target, enabling its GL context if needed
              */
             void _setRenderTarget(RenderTarget *target) override;
+
+            void bindRenderTarget(RenderTarget* target) override;
 
             GLint convertCompareFunction(CompareFunction func) const;
             GLint convertStencilOp(StencilOperation op, bool invert = false) const;
@@ -214,8 +212,6 @@ namespace Ogre {
             /// @copydoc RenderSystem::_setAlphaRejectSettings
             void _setAlphaRejectSettings( CompareFunction func, unsigned char value, bool alphaToCoverage ) override;
 
-            void _destroyDepthBuffer(RenderTarget* pRenderWnd);
-        
             /// @copydoc RenderSystem::beginProfileEvent
             void beginProfileEvent( const String &eventName ) override;
             

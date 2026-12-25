@@ -92,11 +92,14 @@ void LocoMotor::Graphics::GraphicsManager::Release() {
 }
 
 std::string LocoMotor::Graphics::GraphicsManager::initialize() {
+
 	try {
 		_root = new Ogre::Root();
 	}
-	catch (...) {
-		return "Error while constructing internal ogre library";
+	catch (Ogre::Exception e) {
+		delete _root;
+		_root = nullptr;
+		return "Error while constructing internal ogre library: \n\t" + e.getDescription() + "\n\t@" + e.getFile() + ": " + std::to_string(e.getLine());
 	}
 
 	if (!OverlayManager::Init()) {
@@ -134,7 +137,7 @@ void GraphicsManager::createScene(std::string name) {
 
 	sM->setShadowTechnique(Ogre::SHADOWTYPE_TEXTURE_ADDITIVE_INTEGRATED); //SHADOWTYPE_STENCIL_ADDITIVE, SHADOWTYPE_TEXTURE_ADDITIVE_INTEGRATED
 	sM->setShadowFarDistance(20.0f);
-	sM->setShadowTextureSettings(1024, 8, Ogre::PF_DEPTH32);
+	sM->setShadowTextureSettings(1024, 2, Ogre::PF_DEPTH16);
 
 	_scenes.insert({ name, sM });
 	if (_activeScene == nullptr)
@@ -298,10 +301,9 @@ void GraphicsManager::loadResources() {
 
 	const Ogre::ResourceGroupManager::LocationList genLocs = Ogre::ResourceGroupManager::getSingleton().getResourceLocationList(sec_name);
 
-	std::string mRTShaderLibPath = arch_name + "/RTShaderLib";
-	Ogre::ResourceGroupManager::getSingleton().addResourceLocation(mRTShaderLibPath + "/materials" , type_name , sec_name);
+	Ogre::ResourceGroupManager::getSingleton().addResourceLocation(arch_name + "/RTShaderLib" , type_name , sec_name);
+	Ogre::ResourceGroupManager::getSingleton().addResourceLocation(arch_name + "/Main" , type_name , sec_name);
 
-	Ogre::ResourceGroupManager::getSingleton().addResourceLocation(mRTShaderLibPath + "/GLSL" , type_name , sec_name);
 
 	auto* matMgr = &Ogre::MaterialManager::getSingleton();
 	matMgr->setActiveScheme(Ogre::RTShader::ShaderGenerator::DEFAULT_SCHEME_NAME);
@@ -440,11 +442,10 @@ void GraphicsManager::shutdown() {
 	}
 	_sceneNodes.clear();
 
-	// Restore default scheme.
-	Ogre::MaterialManager::getSingleton().setActiveScheme(Ogre::MaterialManager::DEFAULT_SCHEME_NAME);
-
 	// Unregister the material manager listener.
 	if (_mMaterialMgrListener != nullptr) {
+	// Restore default scheme.
+		Ogre::MaterialManager::getSingleton().setActiveScheme(Ogre::MaterialManager::DEFAULT_SCHEME_NAME);
 		Ogre::MaterialManager::getSingleton().removeListener((Ogre::MaterialManager::Listener*) _mMaterialMgrListener);
 		delete _mMaterialMgrListener;
 		_mMaterialMgrListener = nullptr;
@@ -476,7 +477,8 @@ void GraphicsManager::shutdown() {
 		_mWindow.native = nullptr;
 	}
 
-	OverlayManager::Release();
+	if (OverlayManager::GetInstance() != nullptr)
+		OverlayManager::Release();
 
 	delete _root;
 	_root = nullptr;
@@ -527,6 +529,59 @@ Ogre::SceneManager* LocoMotor::Graphics::GraphicsManager::getOgreSceneManager() 
 		return nullptr;
 	}
 	return _activeScene;
+}
+
+MOTOR_API int LocoMotor::Graphics::GraphicsManager::ShowPopUpWindow(int type, std::string msg) {
+	const SDL_MessageBoxButtonData buttons[] = {
+		{0, 1, "Close Game" },
+		{0, 0, "Ok" },
+
+	};
+	const SDL_MessageBoxButtonData buttons2[] = {
+		{0, 1, "Close Game" },
+
+	};
+	const SDL_MessageBoxColorScheme colorScheme = { {0, 29, 112} };
+
+
+	SDL_MessageBoxData messageBoxData;
+	if (type == 0) {
+		messageBoxData = {
+			SDL_MESSAGEBOX_INFORMATION,
+			NULL,
+			"Info",
+			msg.c_str(),
+			SDL_arraysize(buttons),
+			buttons,
+			&colorScheme
+		};
+	}
+	else if (type == 1) {
+		messageBoxData = {
+			SDL_MESSAGEBOX_WARNING,
+			NULL,
+			"Warning",
+			msg.c_str(),
+			SDL_arraysize(buttons),
+			buttons,
+			&colorScheme
+		};
+	}
+	else {
+		messageBoxData = {
+			SDL_MESSAGEBOX_ERROR,
+			NULL,
+			"Error",
+			msg.c_str(),
+			SDL_arraysize(buttons2),
+			buttons2,
+			&colorScheme
+		};
+	}
+	int butId = -1;
+	SDL_ShowMessageBox(&messageBoxData, &butId);
+
+	return butId;
 }
 
 void LocoMotor::Graphics::GraphicsInitData::readFromJson(const Json::JSONObject& json)

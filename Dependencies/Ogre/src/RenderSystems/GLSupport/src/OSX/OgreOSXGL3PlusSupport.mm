@@ -39,7 +39,6 @@ THE SOFTWARE.
 #import <dlfcn.h>
 
 #import <OpenGL/OpenGL.h>
-#import <AppKit/NSScreen.h>
 
 namespace Ogre {
 
@@ -52,20 +51,12 @@ ConfigOptionMap OSXGLSupport::getConfigOptions()
 {
 	ConfigOptionMap mOptions;
 	ConfigOption optBitDepth;
-    ConfigOption optContentScalingFactor;
 
 	optBitDepth.name = "Colour Depth";
 	optBitDepth.currentValue = "32";
 	optBitDepth.immutable = false;
 
-    optContentScalingFactor.name = "Content Scaling Factor";
-    optContentScalingFactor.possibleValues.push_back( "1.0" );
-    optContentScalingFactor.possibleValues.push_back( "2.0" );
-    optContentScalingFactor.currentValue = StringConverter::toString((float)[NSScreen mainScreen].backingScaleFactor);
-    optContentScalingFactor.immutable = false;
-
 	mOptions[ optBitDepth.name ] = optBitDepth;
-    mOptions[ optContentScalingFactor.name ] = optContentScalingFactor;
 
 	CGLRendererInfoObj rend;
 	GLint nrend = 0, maxSamples = 0;
@@ -80,7 +71,9 @@ ConfigOptionMap OSXGLSupport::getConfigOptions()
 
 	// Video mode possibilities
 	CFArrayRef displayModes = CGDisplayCopyAllDisplayModes(CGMainDisplayID(), NULL);
-	CFIndex numModes = CFArrayGetCount(displayModes);
+	// NULL for an invalid display, which includes a process that has no window
+	// server session. Report no video modes instead of dereferencing it.
+	CFIndex numModes = displayModes ? CFArrayGetCount(displayModes) : 0;
 	CFMutableArrayRef goodModes = NULL;
 	goodModes = CFArrayCreateMutable(kCFAllocatorDefault, numModes, NULL);
 	
@@ -120,7 +113,8 @@ ConfigOptionMap OSXGLSupport::getConfigOptions()
 	}
 	
     // Release memory
-    CFRelease(displayModes);
+    if(displayModes)
+        CFRelease(displayModes);
 
 	// Sort the modes...
 	CFArraySortValues(goodModes, CFRangeMake(0, CFArrayGetCount(goodModes)), 

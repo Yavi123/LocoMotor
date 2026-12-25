@@ -31,8 +31,8 @@ THE SOFTWARE.
 // Precompiler options
 #include "OgrePrerequisites.h"
 
-#include "OgreTextureUnitState.h"
 #include "OgreCommon.h"
+#include "OgreBlendMode.h"
 
 #include "OgreRenderSystemCapabilities.h"
 #include "OgreConfigOptionMap.h"
@@ -43,6 +43,9 @@ THE SOFTWARE.
 
 namespace Ogre
 {
+    class Sampler;
+    class TextureUnitState;
+
     /** \addtogroup Core
     *  @{
     */
@@ -51,7 +54,7 @@ namespace Ogre
     */
 
     typedef std::vector<DepthBuffer*> DepthBufferVec;
-    typedef std::map< uint16, DepthBufferVec > DepthBufferMap;
+    typedef std::map< uint32, DepthBufferVec > DepthBufferMap;
     typedef std::map< String, RenderTarget * > RenderTargetMap;
     typedef std::multimap<uchar, RenderTarget * > RenderTargetPriorityMap;
 
@@ -61,11 +64,13 @@ namespace Ogre
     {
         /// No calculated texture coordinates
         TEXCALC_NONE,
-        /// Environment map based on vertex normals
+        /// 2D texture coordinates using spherical reflection mapping based on vertex normals.
         TEXCALC_ENVIRONMENT_MAP,
-        /// Environment map based on vertex positions
+        /// 2D texture coordinates using view space position. Same as #TEXCALC_ENVIRONMENT_MAP on all backends.
         TEXCALC_ENVIRONMENT_MAP_PLANAR,
+        /// 3D texture coordinates using the reflection vector.
         TEXCALC_ENVIRONMENT_MAP_REFLECTION,
+        /// 3D texture coordinates using the normal vector.
         TEXCALC_ENVIRONMENT_MAP_NORMAL,
         /// Projective texture
         TEXCALC_PROJECTIVE_TEXTURE
@@ -136,6 +141,13 @@ namespace Ogre
               writeMask(0xFFFFFFFF), enabled(false), twoSidedOperation(false)
         {
         }
+    };
+
+    struct _OgreExport GlobalInstancingData
+    {
+        HardwareVertexBufferPtr vertexBuffer;
+        VertexDeclaration* vertexDecl = nullptr;
+        uint32 instanceCount = 1;
     };
 
     /** Defines the functionality of a 3D API
@@ -221,10 +233,11 @@ namespace Ogre
         | VSync | true | "vsync" in  @ref _createRenderWindow |
         | VSync Interval | 1 | "vsyncInterval" in  @ref _createRenderWindow |
         | sRGB Gamma Conversion | false | "gamma" in  @ref _createRenderWindow  |
+        | HDR Display | false | "hdrDisplay" in  @ref _createRenderWindow  |
         | FSAA | 0 | concatenation of "FSAA" and "FSAAHint" as in  @ref _createRenderWindow  |
         | Video Mode | - | Window resolution |
         | Display Frequency | - | "displayFrequency" in  @ref _createRenderWindow |
-        | Content Scaling Factor | 1.0 | "contentScalingFactor" in  @ref _createRenderWindow |
+        | Content Scaling Factor | Auto | pixels per view point; "contentScalingFactor" in  @ref _createRenderWindow. "Auto" detects the scale of the monitor the window is created on |
         @param
         name The name of the option to alter.
         @param
@@ -378,6 +391,7 @@ namespace Ogre
         | hidden | true, false | false | hide the created window | |
         | FSAA | Positive integer (usually 0, 2, 4, 8, 16) | 0 | Full screen antialiasing factor |  |
         | gamma | true, false | false | Enable hardware conversion from linear colour space to gamma colour space on rendering to the window. |  |
+        | hdrDisplay | true, false | false | Enable hardware HDR display output if available. This enables rendering to 10bit or higher formats where supported by the hardware and OS. Note that this does not enable HDR rendering within the frame, only the final output conversion. |  |
         | vsync | true, false | false | Synchronize buffer swaps to monitor vsync, eliminating tearing at the expense of a fixed frame rate |  |
         | vsyncInterval | 1, 2, 3, 4 | 1 | If vsync is enabled, the minimum number of vertical blanks that should occur between renders. For example if vsync is enabled, the refresh rate is 60 and this is set to 2, then the frame rate will be locked at 30. |  |
         | Full Screen | true, false | false | Specify whether to create the window in full screen mode | |
@@ -385,7 +399,10 @@ namespace Ogre
         | displayFrequency | Refresh rate in Hertz (e.g. 60, 75, 100) | Desktop vsync rate | Display frequency rate, for fullscreen mode |  |
         | externalWindowHandle | <ul><li>Win32: HWND as int<li>Linux: X11 Window as ulong<li>OSX: OgreGLView address as an integer. You can pass NSView or NSWindow too, but should perform OgreGLView callbacks into the Ogre manually<li>iOS: UIWindow address as an integer<li>Emscripten: canvas selector String ("#canvas")</ul> | 0 (none) | External window handle, for embedding the OGRE render in an existing window |  |
         | externalGLControl | true, false | false | Let the external window control OpenGL i.e. don't select a pixel format for the window, do not change v-sync and do not swap buffer. When set to true, the calling application is responsible of OpenGL initialization and buffer swapping. It should also create an OpenGL context for its own rendering, Ogre will create one for its use. Then the calling application must also enable Ogre OpenGL context before calling any Ogre function and restore its OpenGL context after these calls. | OpenGL |
+        | externalWlDisplay | wl_display address as an integer | 0 (none) | Wayland display connection | Linux |
+        | externalWlSurface | wl_surface address as an integer | 0 (none) | Wayland onscreen surface | Linux |
         | currentGLContext | true, false | false | Use an externally created GL context. (Must be current) | OpenGL |
+        | currentEGLSurface | true, false | false | Use an externally created EGL surface. | Android |
         | minColourBufferSize | Positive integer (usually 16, 32) | 16 | Min total colour buffer size. See EGL_BUFFER_SIZE | OpenGL |
         | windowProc | WNDPROC | DefWindowProc | function that processes window messages | Win 32 |
         | colourDepth | 16, 32 | Desktop depth | Colour depth of the resulting rendering window; only applies if fullScreen | Win32 |
@@ -397,7 +414,7 @@ namespace Ogre
         | useNVPerfHUD | true, false | false | Enable the use of nVidia NVPerfHUD | D3D |
         | depthBuffer | true, false | true | Use depth buffer | D3D |
         | NSOpenGLCPSurfaceOrder | -1 or 1 | 1 | [NSOpenGLCPSurfaceOrder](https://developer.apple.com/documentation/appkit/nsopenglcpsurfaceorder) | OSX |
-        | contentScalingFactor | Positive Float | The default content scaling factor of the screen | On IOS specifies the CAEAGLLayer content scaling factor. This can be useful to limit the resolution of the OpenGL ES backing store. For example, the iPhone 4's native resolution is 960 x 640\. Windows are always 320 x 480, if you would like to limit the display to 720 x 480, specify 1.5 as the scaling factor. | OSX, iOS, Android |
+        | contentScalingFactor | Positive Float | The default content scaling factor of the screen | On IOS specifies the CAEAGLLayer content scaling factor. This can be useful to limit the resolution of the OpenGL ES backing store. For example, the iPhone 4's native resolution is 960 x 640\. Windows are always 320 x 480, if you would like to limit the display to 720 x 480, specify 1.5 as the scaling factor. On Wayland it is the number of physical pixels per view point, which the backends use to allocate the backbuffer at native resolution. | OSX, iOS, Android, Wayland |
         | externalViewHandle | UIView pointer as an integer | 0 | External view handle, for rendering OGRE render in an existing view | iOS |
         | externalViewControllerHandle | UIViewController pointer as an integer | 0 | External view controller handle, for embedding OGRE in an existing view controller | iOS |
         | externalSharegroup | EAGLSharegroup pointer as an integer | 0 | External sharegroup, used to shared GL resources between contexts | iOS |
@@ -436,24 +453,48 @@ namespace Ogre
         */
         virtual RenderTarget * detachRenderTarget( const String &name );
 
-        /** Returns the global instance vertex buffer.
-        */
-        HardwareVertexBufferPtr getGlobalInstanceVertexBuffer() const { return mGlobalInstanceVertexBuffer; }
-        /** Sets the global instance vertex buffer.
-        */
-        void setGlobalInstanceVertexBuffer(const HardwareVertexBufferPtr &val);
-        /** Gets vertex declaration for the global vertex buffer for the global instancing
-        */
-        VertexDeclaration* getGlobalInstanceVertexDeclaration() const { return mGlobalInstanceVertexDeclaration; }
-        /** Sets vertex declaration for the global vertex buffer for the global instancing
-        */
-        void setGlobalInstanceVertexDeclaration( VertexDeclaration* val) { mGlobalInstanceVertexDeclaration = val; }
-        /** Gets the global number of instances.
-        */
-        uint32 getGlobalInstanceCount() const { return mGlobalNumberOfInstances; }
-        /** Sets the global number of instances.
-        */
-        void setGlobalInstanceCount(uint32 val) { mGlobalNumberOfInstances = val; }
+        /// @deprecated use getSchemeInstancingData instead
+        OGRE_DEPRECATED HardwareVertexBufferPtr getGlobalInstanceVertexBuffer() const
+        {
+            auto it = mSchemeInstancingData.find(_getDefaultViewportMaterialScheme());
+            return it != mSchemeInstancingData.end() ? it->second.vertexBuffer : nullptr;
+        }
+        /// @deprecated use enableSchemeInstancing instead
+        OGRE_DEPRECATED void setGlobalInstanceVertexBuffer(const HardwareVertexBufferPtr& val);
+        /// @deprecated use getSchemeInstancingData instead
+        OGRE_DEPRECATED VertexDeclaration* getGlobalInstanceVertexDeclaration() const
+        {
+            auto it = mSchemeInstancingData.find(_getDefaultViewportMaterialScheme());
+            return it != mSchemeInstancingData.end() ? it->second.vertexDecl : nullptr;
+        }
+        /// @deprecated use enableSchemeInstancing instead
+        OGRE_DEPRECATED void setGlobalInstanceVertexDeclaration(VertexDeclaration* val)
+        {
+            mSchemeInstancingData[_getDefaultViewportMaterialScheme()].vertexDecl = val;
+        }
+        /// @deprecated use getSchemeInstancingData instead
+        OGRE_DEPRECATED uint32 getGlobalInstanceCount() const
+        {
+            auto it = mSchemeInstancingData.find(_getDefaultViewportMaterialScheme());
+            return it != mSchemeInstancingData.end() ? it->second.instanceCount : 1;
+        }
+        /// @deprecated use enableSchemeInstancing instead
+        OGRE_DEPRECATED void setGlobalInstanceCount(uint32 val)
+        {
+            mSchemeInstancingData[_getDefaultViewportMaterialScheme()].instanceCount = val;
+        }
+
+        /// Sets the global instance data for the given material scheme.
+        void enableSchemeInstancing(const String& materialScheme, const HardwareVertexBufferPtr& buffer,
+                                    VertexDeclaration* decl, uint32 instanceCount);
+        /// Gets all data for the global scheme based instancing
+        GlobalInstancingData getSchemeInstancingData(const String& materialScheme) const
+        {
+            auto it = mSchemeInstancingData.find(materialScheme);
+            return it != mSchemeInstancingData.end() ? it->second : GlobalInstancingData();
+        }
+        /// disables instancing for the given material scheme
+        void disableSchemeInstancing(const String& materialScheme) { mSchemeInstancingData.erase(materialScheme); }
 
         /** Retrieves an existing DepthBuffer or creates a new one suited for the given RenderTarget
             and sets it.
@@ -708,13 +749,13 @@ namespace Ogre
         virtual void _setDepthClamp(bool enable) {}
 
         /** The RenderSystem will keep a count of tris rendered, this resets the count. */
-        virtual void _beginGeometryCount(void);
+        void _beginGeometryCount(void);
         /** Reports the number of tris rendered since the last _beginGeometryCount call. */
-        virtual unsigned int _getFaceCount(void) const;
+        unsigned int _getFaceCount(void) const { return static_cast<unsigned int>(mFaceCount); }
         /** Reports the number of batches rendered since the last _beginGeometryCount call. */
-        virtual unsigned int _getBatchCount(void) const;
+        unsigned int _getBatchCount(void) const { return static_cast<unsigned int>(mBatchCount); }
         /** Reports the number of vertices passed to the renderer since the last _beginGeometryCount call. */
-        virtual unsigned int _getVertexCount(void) const;
+        unsigned int _getVertexCount(void) const { return static_cast<unsigned int>(mVertexCount); }
 
         /// @deprecated use ColourValue::getAsBYTE()
         OGRE_DEPRECATED static void convertColourValue(const ColourValue& colour, uint32* pDest)
@@ -1173,8 +1214,7 @@ namespace Ogre
         virtual RenderSystemCapabilities* createRenderSystemCapabilities() const = 0;
 
         /** Initialize the render system from the capabilities*/
-        virtual void initialiseFromRenderSystemCapabilities(RenderSystemCapabilities* caps, RenderTarget* primary) = 0;
-
+        virtual void initialiseFromRenderSystemCapabilities(RenderSystemCapabilities* caps, RenderTarget* = NULL) {}
 
         DriverVersion mDriverVersion;
         uint16 mNativeShadingLanguageVersion;
@@ -1194,15 +1234,16 @@ namespace Ogre
         void setFFPLightParams(uint32 index, bool enabled);
         bool flipFrontFace() const;
         static CompareFunction reverseCompareFunction(CompareFunction func);
+
+        const HardwareBufferPtr& updateDefaultUniformBuffer(GpuProgramType type, const ConstantList& params);
     private:
         StencilState mStencilState;
 
+        /// buffers for default uniform blocks
+        HardwareBufferPtr mUniformBuffer[GPT_COUNT];
+
         /// a global vertex buffer for global instancing
-        HardwareVertexBufferSharedPtr mGlobalInstanceVertexBuffer;
-        /// a vertex declaration for the global vertex buffer for the global instancing
-        VertexDeclaration* mGlobalInstanceVertexDeclaration;
-        /// the number of global instances (this number will be multiply by the render op instance number)
-        uint32 mGlobalNumberOfInstances;
+        std::map<String, GlobalInstancingData> mSchemeInstancingData;
     };
     /** @} */
     /** @} */

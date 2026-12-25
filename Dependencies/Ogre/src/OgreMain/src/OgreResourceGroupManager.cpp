@@ -537,7 +537,7 @@ namespace Ogre {
         {
             std::pair<Archive*, ResourceGroup*> ret = resourceExistsInAnyGroupImpl(resourceName);
 
-            if(ret.second && resourceBeingLoaded && !grp->inGlobalPool) {
+            if(ret.second && resourceBeingLoaded && !ret.second->inGlobalPool) {
                 resourceBeingLoaded->changeGroupOwnership(ret.second->name);
             }
 
@@ -734,19 +734,13 @@ namespace Ogre {
             OGRE_LOCK_AUTO_MUTEX;
 
         Real order = su->getLoadingOrder();
-        ScriptLoaderOrderMap::iterator oi = mScriptLoaderOrderMap.find(order);
-        while (oi != mScriptLoaderOrderMap.end() && oi->first == order)
+        auto range = mScriptLoaderOrderMap.equal_range(order);
+        for (auto oi = range.first; oi != range.second; /* no increment */)
         {
             if (oi->second == su)
-            {
-                // erase does not invalidate on multimap, except current
-                ScriptLoaderOrderMap::iterator del = oi++;
-                mScriptLoaderOrderMap.erase(del);
-            }
+                oi = mScriptLoaderOrderMap.erase(oi);   // returns next valid iterator
             else
-            {
                 ++oi;
-            }
         }
     }
     //-----------------------------------------------------------------------
@@ -1506,16 +1500,22 @@ namespace Ogre {
     void ResourceGroupManager::ResourceGroup::addToIndex(const String& filename, Archive* arch)
     {
         // internal, assumes mutex lock has already been obtained
-        this->resourceIndexCaseSensitive.emplace(filename, arch);
+        bool added = this->resourceIndexCaseSensitive.emplace(filename, arch).second;
 
 #if !OGRE_RESOURCEMANAGER_STRICT
         if (!arch->isCaseSensitive())
         {
             String lcase = filename;
             StringUtil::toLowerCase(lcase);
-            this->resourceIndexCaseInsensitive.emplace(lcase, arch);
+            added = this->resourceIndexCaseInsensitive.emplace(lcase, arch).second;
         }
 #endif
+        if (!added)
+        {
+            LogManager::getSingleton().logWarning(
+                StringUtil::format("Skipping '%s' because it already exists in resource group '%s'", filename.c_str(),
+                                   this->name.c_str()));
+        }
     }
     //---------------------------------------------------------------------
     void ResourceGroupManager::ResourceGroup::removeFromIndex(const String& filename, Archive* arch)

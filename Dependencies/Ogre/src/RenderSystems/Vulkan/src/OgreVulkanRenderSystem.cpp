@@ -52,7 +52,7 @@ THE SOFTWARE.
 #include "OgreVulkanWindow.h"
 #include "OgrePixelFormat.h"
 
-#define USE_VALIDATION_LAYERS 0
+#define VULKAN_MAX_TEXTURE_UNITS 16
 
 namespace Ogre
 {
@@ -128,9 +128,12 @@ namespace Ogre
         depthStencilStateCi{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO},
         mVkViewport{},
         mScissorRect{},
-        viewportStateCi{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO}
+        viewportStateCi{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO},
+        mDepthBias{},
+        mStencilParams{}
     {
         mAutoParamsBufferPos = 0;
+        resetBoundState();
 
         pipelineCi.pVertexInputState = &vertexFormatCi;
         pipelineCi.pInputAssemblyState = &inputAssemblyCi;
@@ -164,18 +167,18 @@ namespace Ogre
         // use a single descriptor set for all shaders
         mDescriptorSetBindings.push_back({0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_ALL_GRAPHICS});
         mDescriptorSetBindings.push_back({1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_ALL_GRAPHICS});
-        for(uint32 i = 0; i < OGRE_MAX_TEXTURE_COORD_SETS; ++i)
+        for(uint32 i = 0; i < VULKAN_MAX_TEXTURE_UNITS; ++i)
             mDescriptorSetBindings.push_back({2 + i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_ALL_GRAPHICS});
 
         // one descriptor will have at most OGRE_MAX_TEXTURE_LAYERS and one UBO per shader type (for now)
         mDescriptorPoolSizes.push_back({VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, GPT_COUNT});
-        mDescriptorPoolSizes.push_back({VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, OGRE_MAX_TEXTURE_COORD_SETS});
+        mDescriptorPoolSizes.push_back({VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VULKAN_MAX_TEXTURE_UNITS});
 
         // silence validation layer, when unused
         mUBOInfo[0].range = 1;
         mUBOInfo[1].range = 1;
 
-        mDescriptorWrites.resize(OGRE_MAX_TEXTURE_COORD_SETS + 2, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET});
+        mDescriptorWrites.resize(VULKAN_MAX_TEXTURE_UNITS + 2, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET});
         mDescriptorWrites[0].dstBinding = 0;
         mDescriptorWrites[0].descriptorCount = 1;
         mDescriptorWrites[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
@@ -186,7 +189,7 @@ namespace Ogre
         mDescriptorWrites[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
         mDescriptorWrites[1].pBufferInfo = mUBOInfo.data() + 1;
 
-        for(int i = 0; i < OGRE_MAX_TEXTURE_COORD_SETS; i++)
+        for(int i = 0; i < VULKAN_MAX_TEXTURE_UNITS; i++)
         {
             mDescriptorWrites[i + 2].dstBinding = 2 + i;
             mDescriptorWrites[i + 2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -273,29 +276,12 @@ namespace Ogre
             return;
 
         mDevice->stall();
-#if 0
-        {
-            // Remove all windows.
-            // (destroy primary window last since others may depend on it)
-            RenderWindow *primary = 0;
-            WindowSet::const_iterator itor = mWindows.begin();
-            WindowSet::const_iterator endt = mWindows.end();
 
-            while( itor != endt )
-            {
-                if( !primary && ( *itor )->isPrimary() )
-                    primary = *itor;
-                else
-                    OGRE_DELETE *itor;
-
-                ++itor;
-            }
-
-            OGRE_DELETE primary;
-            mWindows.clear();
-        }
-#endif
-        _cleanupDepthBuffers();
+        // destroys the depth buffers and render targets (incl. windows) like
+        // the other render systems do - their Vulkan resources (e.g. the
+        // VMA-backed window depth texture) must be released while the device
+        // and its allocator are still alive
+        RenderSystem::shutdown();
 
         mAutoParamsBuffer.reset();
 
@@ -331,6 +317,8 @@ namespace Ogre
         }
 
         mPipelineCache.clear();
+        // a new pipeline might get the handle of a destroyed one
+        mBoundPipeline = VK_NULL_HANDLE;
     }
     //-------------------------------------------------------------------------
     const String &VulkanRenderSystem::getName( void ) const
@@ -555,14 +543,14 @@ namespace Ogre
         //rsc->setCapability( RSC_STORE_AND_MULTISAMPLE_RESOLVE );
         //rsc->setCapability( RSC_TEXTURE_GATHER );
 
-        rsc->setCapability( RSC_COMPUTE_PROGRAM );
+        rsc->setCapability( RSC_VERTEX_PROGRAM );
         //rsc->setCapability( RSC_UAV );
         //rsc->setCapability( RSC_TYPED_UAV_LOADS );
         //rsc->setCapability( RSC_EXPLICIT_FSAA_RESOLVE );
         rsc->setCapability( RSC_TEXTURE_1D );
 
         //rsc->setCapability( RSC_HWSTENCIL );
-        rsc->setNumTextureUnits( OGRE_MAX_TEXTURE_COORD_SETS );
+        rsc->setNumTextureUnits( VULKAN_MAX_TEXTURE_UNITS );
         rsc->setCapability( RSC_TEXTURE_COMPRESSION );
         rsc->setCapability( RSC_32BIT_INDEX );
         rsc->setCapability( RSC_TWO_SIDED_STENCIL );
@@ -584,6 +572,7 @@ namespace Ogre
         rsc->setCapability( RSC_HW_GAMMA );
         rsc->setCapability( RSC_VERTEX_BUFFER_INSTANCE_DATA );
         rsc->setCapability(RSC_VERTEX_FORMAT_INT_10_10_10_2);
+        rsc->setCapability(RSC_VERTEX_FORMAT_16X3);
         rsc->setMaxPointSize( deviceLimits.pointSizeRange[1] );
 
         //rsc->setMaximumResolutions( 16384, 4096, 16384 );
@@ -680,6 +669,13 @@ namespace Ogre
 
             if (debugEnabled && extensionName == "VK_EXT_debug_report")
                 reqInstanceExtensions.push_back("VK_EXT_debug_report");
+
+#ifdef VK_KHR_portability_enumeration
+            // portability (non fully conformant) implementations like MoltenVK are
+            // only enumerated when VK_KHR_portability_enumeration is enabled
+            if (extensionName == VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)
+                reqInstanceExtensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+#endif
         }
 
         reqInstanceExtensions.push_back("VK_KHR_surface"); // required for window surface
@@ -735,7 +731,8 @@ namespace Ogre
             mRealCapabilities = createRenderSystemCapabilities();
             mCurrentCapabilities = mRealCapabilities;
 
-            initialiseFromRenderSystemCapabilities( mCurrentCapabilities, 0 );
+            mSPIRVProgramFactory = OGRE_NEW VulkanProgramFactory( mActiveDevice );
+            GpuProgramManager::getSingleton().addFactory( mSPIRVProgramFactory );
 
             mNativeShadingLanguageVersion = 100;
 
@@ -761,6 +758,25 @@ namespace Ogre
                     }
                     else if( extensionName == VK_EXT_SHADER_SUBGROUP_VOTE_EXTENSION_NAME )
                         deviceExtensions.push_back( VK_EXT_SHADER_SUBGROUP_VOTE_EXTENSION_NAME );
+                    else if( extensionName == "VK_KHR_portability_subset" )
+                        // required by the spec whenever the implementation
+                        // advertises it (e.g. MoltenVK)
+                        deviceExtensions.push_back( "VK_KHR_portability_subset" );
+                    else if( extensionName == VK_EXT_SHADER_VIEWPORT_INDEX_LAYER_EXTENSION_NAME )
+                    {
+                        deviceExtensions.push_back( VK_EXT_SHADER_VIEWPORT_INDEX_LAYER_EXTENSION_NAME );
+                        mRealCapabilities->setCapability( RSC_VP_RT_INDEX_ANY_SHADER );
+                    }
+#ifdef VK_EXT_mesh_shader
+                    else if( extensionName == VK_EXT_MESH_SHADER_EXTENSION_NAME)
+                    {
+                        deviceExtensions.push_back( VK_EXT_MESH_SHADER_EXTENSION_NAME );
+                        deviceExtensions.push_back( VK_KHR_SPIRV_1_4_EXTENSION_NAME );
+                        mRealCapabilities->setCapability(RSC_MESH_PROGRAM);
+
+                        mDescriptorSetBindings[0].stageFlags |= VK_SHADER_STAGE_MESH_BIT_NV;
+                    }
+#endif
                 }
             }
 
@@ -829,6 +845,7 @@ namespace Ogre
 
         // descriptors referring to old buffer are invalidated
         mDescriptorSetCache.clear();
+        mBoundDescriptorSet = VK_NULL_HANDLE;
         mActiveDevice->mGraphicsQueue.queueForDeletion(mDescriptorPool);
         mDescriptorPool.reset( new VulkanDescriptorPool(mDescriptorPoolSizes, mDescriptorSetLayout, mDevice));
     }
@@ -884,7 +901,7 @@ namespace Ogre
         uint32 hash = HashCombine(0, mUBOInfo);
 
         int numTextures = 0;
-        for (; numTextures < OGRE_MAX_TEXTURE_COORD_SETS; numTextures++)
+        for (; numTextures < VULKAN_MAX_TEXTURE_UNITS; numTextures++)
         {
             if (!mImageInfos[numTextures].imageView)
                 break;
@@ -918,10 +935,13 @@ namespace Ogre
         pipelineCi.renderPass = mCurrentRenderPassDescriptor->getRenderPass();
         pipelineCi.layout = mLayout;
         mssCi.rasterizationSamples = VkSampleCountFlagBits(std::max(mActiveRenderTarget->getFSAA(), 1u));
+        // the factors are dynamic, but enabling the bias is not. Derived depth bias can start at zero.
+        rasterState.depthBiasEnable = mDepthBias[0] != 0.0f || mDepthBias[1] != 0.0f || mDerivedDepthBias;
 
         auto hash = HashCombine(0, pipelineCi.renderPass);
         hash = HashCombine(hash, blendStates[0]);
         hash = HashCombine(hash, rasterState);
+        hash = HashCombine(hash, depthStencilStateCi);
         hash = HashCombine(hash, inputAssemblyCi);
         hash = HashCombine(hash, mssCi);
 
@@ -944,11 +964,15 @@ namespace Ogre
         if(retVal != VK_NULL_HANDLE)
             return retVal;
 
-        // if we resize the window, we create new FBOs which mean a new renderpass and invalid caches anyway..
-        // VK_DYNAMIC_STATE_VIEWPORT
-        const VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_SCISSOR};
+        // state set per draw instead of creating a pipeline for each value, see setDynamicState
+        const VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_SCISSOR,
+                                               VK_DYNAMIC_STATE_VIEWPORT,
+                                               VK_DYNAMIC_STATE_DEPTH_BIAS,
+                                               VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
+                                               VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,
+                                               VK_DYNAMIC_STATE_STENCIL_REFERENCE};
         VkPipelineDynamicStateCreateInfo dynamicStateCi = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-        dynamicStateCi.dynamicStateCount = 1;
+        dynamicStateCi.dynamicStateCount = sizeof(dynamicStates) / sizeof(dynamicStates[0]);
         dynamicStateCi.pDynamicStates = dynamicStates;
         pipelineCi.pDynamicState = &dynamicStateCi;
 
@@ -973,9 +997,11 @@ namespace Ogre
             vkCmdSetScissor(mActiveDevice->mGraphicsQueue.mCurrentCmdBuffer, 0u, 1, &mScissorRect);
             mAutoParamsBufferUsage[mActiveDevice->mGraphicsQueue.mCurrentFrameIdx] = 0;
             executeRenderPassDescriptorDelayedActions();
+            // new render pass, possibly in a new command buffer
+            resetBoundState();
         }
 
-        std::vector<VkVertexInputAttributeDescription> vertexInputs;
+        mVertexInputs.clear();
         uint32 uvCount = 0;
         for (auto elem : op.vertexData->vertexDeclaration->getElements())
         {
@@ -989,65 +1015,74 @@ namespace Ogre
             inputDesc.offset = elem.getOffset();
             if (!op.vertexData->vertexBufferBinding->isBufferBound(inputDesc.binding))
                 continue; // skip unbound elements
-            vertexInputs.push_back(inputDesc);
+            mVertexInputs.push_back(inputDesc);
         }
 
         OgreAssert(!op.vertexData->vertexBufferBinding->hasGaps(), "no gaps allowed");
 
-        std::vector<VkBuffer> vertexBuffers;
-        std::vector<VkVertexInputBindingDescription> bufferBindings;
+        mVertexBuffers.clear();
+        mBufferBindings.clear();
         for(const auto& it : op.vertexData->vertexBufferBinding->getBindings())
         {
             auto inputRate = it.second->isInstanceData() ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX;
-            bufferBindings.push_back({it.first, uint32(it.second->getVertexSize()), inputRate});
+            mBufferBindings.push_back({it.first, uint32(it.second->getVertexSize()), inputRate});
             auto b = it.second->_getImpl<VulkanHardwareBuffer>()->getVkBuffer();
-            vertexBuffers.push_back(b);
+            mVertexBuffers.push_back(b);
         }
 
         VkDeviceSize offsets[15] = {};
 
-        vertexFormatCi.pVertexAttributeDescriptions = vertexInputs.data();
-        vertexFormatCi.vertexAttributeDescriptionCount = vertexInputs.size();
-        vertexFormatCi.pVertexBindingDescriptions = bufferBindings.data();
-        vertexFormatCi.vertexBindingDescriptionCount = bufferBindings.size();
+        vertexFormatCi.pVertexAttributeDescriptions = mVertexInputs.data();
+        vertexFormatCi.vertexAttributeDescriptionCount = mVertexInputs.size();
+        vertexFormatCi.pVertexBindingDescriptions = mBufferBindings.data();
+        vertexFormatCi.vertexBindingDescriptionCount = mBufferBindings.size();
 
         inputAssemblyCi.topology = VulkanMappings::get( op.operationType );
 
         VkCommandBuffer cmdBuffer = mActiveDevice->mGraphicsQueue.mCurrentCmdBuffer;
 
-        if(!vertexBuffers.empty())
-            vkCmdBindVertexBuffers(cmdBuffer, 0, vertexBuffers.size(), vertexBuffers.data(), offsets);
+        if(!mVertexBuffers.empty() && mVertexBuffers != mBoundVertexBuffers)
+        {
+            vkCmdBindVertexBuffers(cmdBuffer, 0, mVertexBuffers.size(), mVertexBuffers.data(), offsets);
+            mBoundVertexBuffers = mVertexBuffers;
+        }
 
-        if(op.indexData)
+        if(op.useIndexes)
         {
             auto itype = VkIndexType(op.indexData->indexBuffer->getType());
             auto b = op.indexData->indexBuffer->_getImpl<VulkanHardwareBuffer>()->getVkBuffer();
-            vkCmdBindIndexBuffer(cmdBuffer, b, 0, itype);
+            if (b != mBoundIndexBuffer || itype != mBoundIndexType)
+            {
+                vkCmdBindIndexBuffer(cmdBuffer, b, 0, itype);
+                mBoundIndexBuffer = b;
+                mBoundIndexType = itype;
+            }
         }
 
         auto pipeline = getPipeline();
-        auto descriptorSet = getDescriptorSet();
-        vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineCi.layout, 0, 1, &descriptorSet, 2,
-                                mUBODynOffsets.data());
-
-        vkCmdBindPipeline( cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline );
+        if (pipeline != mBoundPipeline)
+        {
+            vkCmdBindPipeline(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            mBoundPipeline = pipeline;
+        }
 
         // Render to screen!
-        if( op.useIndexes )
+        if(mProgramBound[GPT_MESH_PROGRAM])
+        {
+            bindDescriptorSet(cmdBuffer);
+            setDynamicState(cmdBuffer);
+#ifdef VK_EXT_mesh_shader
+            OgreAssert(op.indexData, "indexData required for mesh shader");
+            vkCmdDrawMeshTasksEXT(cmdBuffer, op.indexData->indexCount, 1, 1);
+#endif
+        }
+        else if( op.useIndexes )
         {
             do
             {
-                // Update derived depth bias.
-                if( mDerivedDepthBias && mCurrentPassIterationNum > 0 )
-                {
-                    const float biasSign = mIsReverseDepthBufferEnabled ? 1.0f : -1.0f;
-                    vkCmdSetDepthBias( cmdBuffer,
-                                       ( mDerivedDepthBiasBase +
-                                         mDerivedDepthBiasMultiplier * mCurrentPassIterationNum ) *
-                                           biasSign,
-                                       0.f, mDerivedDepthBiasSlopeScale * biasSign );
-                }
-
+                // updatePassIterationRenderState updates the auto params and the derived depth bias
+                bindDescriptorSet(cmdBuffer);
+                setDynamicState(cmdBuffer);
                 vkCmdDrawIndexed(cmdBuffer, (uint32)op.indexData->indexCount, op.numberOfInstances,
                                  (uint32)op.indexData->indexStart, (int32)op.vertexData->vertexStart, 0u);
             } while( updatePassIterationRenderState() );
@@ -1056,16 +1091,9 @@ namespace Ogre
         {
             do
             {
-                // Update derived depth bias.
-                if( mDerivedDepthBias && mCurrentPassIterationNum > 0 )
-                {
-                    const float biasSign = mIsReverseDepthBufferEnabled ? 1.0f : -1.0f;
-                    vkCmdSetDepthBias( cmdBuffer,
-                                       ( mDerivedDepthBiasBase +
-                                         mDerivedDepthBiasMultiplier * mCurrentPassIterationNum ) *
-                                           biasSign,
-                                       0.0f, mDerivedDepthBiasSlopeScale * biasSign );
-                }
+                // updatePassIterationRenderState updates the auto params and the derived depth bias
+                bindDescriptorSet(cmdBuffer);
+                setDynamicState(cmdBuffer);
                 const uint32 vertexStart = static_cast<uint32>( op.vertexData->vertexStart );
                 vkCmdDraw(cmdBuffer, (uint32)op.vertexData->vertexCount, op.numberOfInstances, vertexStart, 0u);
             } while( updatePassIterationRenderState() );
@@ -1075,8 +1103,10 @@ namespace Ogre
     void VulkanRenderSystem::bindGpuProgram(GpuProgram* prg)
     {
         auto shader = static_cast<VulkanProgram*>(prg);
-        shaderStages[prg->getType()] = shader->getPipelineShaderStageCi();
+        shaderStages[prg->getType() % GPT_PIPELINE_COUNT] = shader->getPipelineShaderStageCi();
         mBoundGpuPrograms[prg->getType()] = prg->_getHash();
+
+        RenderSystem::bindGpuProgram(prg);
     }
     void VulkanRenderSystem::bindGpuProgramParameters( GpuProgramType gptype,
                                                        const GpuProgramParametersPtr& params,
@@ -1084,12 +1114,14 @@ namespace Ogre
     {
         mActiveParameters[gptype] = params;
 
+        int dstUBO = gptype % GPT_PIPELINE_COUNT;
+
         auto sizeBytes = params->getConstantList().size();
-        if(sizeBytes && gptype <= GPT_FRAGMENT_PROGRAM)
+        if(sizeBytes && dstUBO < 2)
         {
             auto step =
                 alignToNextMultiple(sizeBytes, mDevice->mDeviceProperties.limits.minUniformBufferOffsetAlignment);
-            mUBOInfo[gptype].range = sizeBytes;
+            mUBOInfo[dstUBO].range = sizeBytes;
 
             if (std::accumulate(mAutoParamsBufferUsage.begin(), mAutoParamsBufferUsage.end(), 0) + step >=
                 mAutoParamsBuffer->getSizeInBytes())
@@ -1101,7 +1133,7 @@ namespace Ogre
             if((mAutoParamsBufferPos + sizeBytes) >= mAutoParamsBuffer->getSizeInBytes())
                 mAutoParamsBufferPos = 0;
 
-            mUBODynOffsets[gptype] = mAutoParamsBufferPos;
+            mUBODynOffsets[dstUBO] = mAutoParamsBufferPos;
 
             mAutoParamsBuffer->writeData(mAutoParamsBufferPos, sizeBytes, params->getConstantList().data());
             mAutoParamsBufferPos += step;
@@ -1147,11 +1179,55 @@ namespace Ogre
     //-------------------------------------------------------------------------
     void VulkanRenderSystem::endGPUSampleProfile( const String &name ) {}
     //-------------------------------------------------------------------------
-    void VulkanRenderSystem::initialiseFromRenderSystemCapabilities( RenderSystemCapabilities *caps,
-                                                                     RenderTarget *primary )
+    void VulkanRenderSystem::resetBoundState()
     {
-        mSPIRVProgramFactory = OGRE_NEW VulkanProgramFactory( mActiveDevice );
-        GpuProgramManager::getSingleton().addFactory( mSPIRVProgramFactory );
+        mBoundVertexBuffers.clear();
+        mBoundIndexBuffer = VK_NULL_HANDLE;
+        mBoundIndexType = VK_INDEX_TYPE_MAX_ENUM;
+        mBoundPipeline = VK_NULL_HANDLE;
+        mBoundDescriptorSet = VK_NULL_HANDLE;
+        mBoundUBODynOffsets = {};
+        mBoundViewport = {};
+        mBoundViewport.width = -1; // invalid, forces setting it
+        mBoundDepthBias = {NAN, NAN}; // never equal, forces setting it
+        mBoundStencilParams = {~mStencilParams[0], ~mStencilParams[1], ~mStencilParams[2]};
+    }
+    //-------------------------------------------------------------------------
+    void VulkanRenderSystem::bindDescriptorSet(VkCommandBuffer cmdBuffer)
+    {
+        auto descriptorSet = getDescriptorSet();
+        // the dynamic offsets of the auto params usually change with every draw, the set only with the textures
+        if (descriptorSet != mBoundDescriptorSet || mUBODynOffsets != mBoundUBODynOffsets)
+        {
+            vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineCi.layout, 0, 1,
+                                    &descriptorSet, 2, mUBODynOffsets.data());
+            mBoundDescriptorSet = descriptorSet;
+            mBoundUBODynOffsets = mUBODynOffsets;
+        }
+    }
+    //-------------------------------------------------------------------------
+    void VulkanRenderSystem::setDynamicState(VkCommandBuffer cmdBuffer)
+    {
+        if (memcmp(&mVkViewport, &mBoundViewport, sizeof(VkViewport)) != 0)
+        {
+            vkCmdSetViewport(cmdBuffer, 0, 1, &mVkViewport);
+            mBoundViewport = mVkViewport;
+        }
+
+        // only effective if enabled in the pipeline, but cheap to track anyway
+        if (mDepthBias != mBoundDepthBias)
+        {
+            vkCmdSetDepthBias(cmdBuffer, mDepthBias[0], 0.0f, mDepthBias[1]);
+            mBoundDepthBias = mDepthBias;
+        }
+
+        if (mStencilParams[0] != mBoundStencilParams[0])
+            vkCmdSetStencilCompareMask(cmdBuffer, VK_STENCIL_FACE_FRONT_AND_BACK, mStencilParams[0]);
+        if (mStencilParams[1] != mBoundStencilParams[1])
+            vkCmdSetStencilWriteMask(cmdBuffer, VK_STENCIL_FACE_FRONT_AND_BACK, mStencilParams[1]);
+        if (mStencilParams[2] != mBoundStencilParams[2])
+            vkCmdSetStencilReference(cmdBuffer, VK_STENCIL_FACE_FRONT_AND_BACK, mStencilParams[2]);
+        mBoundStencilParams = mStencilParams;
     }
     //-------------------------------------------------------------------------
     void VulkanRenderSystem::executeRenderPassDescriptorDelayedActions( bool officialCall )
@@ -1247,14 +1323,12 @@ namespace Ogre
 
     void VulkanRenderSystem::_setDepthBias(float constantBias, float slopeScaleBias)
     {
-        rasterState.depthBiasEnable = (std::abs(constantBias) + std::abs(slopeScaleBias)) != 0.0f;
-        rasterState.depthBiasConstantFactor = -constantBias;
-        rasterState.depthBiasSlopeFactor = -slopeScaleBias;
+        mDepthBias = {-constantBias, -slopeScaleBias};
 
         if(mIsReverseDepthBufferEnabled)
         {
-            rasterState.depthBiasConstantFactor *= -1;
-            rasterState.depthBiasSlopeFactor *= -1;
+            mDepthBias[0] *= -1;
+            mDepthBias[1] *= -1;
         }
     }
 
@@ -1301,17 +1375,14 @@ namespace Ogre
         depthStencilStateCi.front.passOp = VulkanMappings::get(state.depthStencilPassOp);
         depthStencilStateCi.front.depthFailOp = VulkanMappings::get(state.depthFailOp);
         depthStencilStateCi.front.compareOp = VulkanMappings::get(state.compareOp);
-        depthStencilStateCi.front.compareMask = state.compareMask;
-        depthStencilStateCi.front.writeMask = state.writeMask;
-        depthStencilStateCi.front.reference = state.referenceValue;
 
         depthStencilStateCi.back.failOp = VulkanMappings::get(state.stencilFailOp);
         depthStencilStateCi.back.passOp = VulkanMappings::get(state.depthStencilPassOp);
         depthStencilStateCi.back.depthFailOp = VulkanMappings::get(state.depthFailOp);
         depthStencilStateCi.back.compareOp = VulkanMappings::get(state.compareOp);
-        depthStencilStateCi.back.compareMask = state.compareMask;
-        depthStencilStateCi.back.writeMask = state.writeMask;
-        depthStencilStateCi.back.reference = state.referenceValue;
+
+        // dynamic state, see setDynamicState
+        mStencilParams = {state.compareMask, state.writeMask, state.referenceValue};
     }
 
     void VulkanRenderSystem::_setViewport(Viewport *vp)

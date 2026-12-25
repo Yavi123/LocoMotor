@@ -218,17 +218,19 @@ static GpuConstantType mapToGCT(int gltype)
     case GL_UNSIGNED_INT_SAMPLER_3D:
         return GCT_SAMPLER3D;
     case GL_SAMPLER_CUBE:
-    case GL_SAMPLER_CUBE_SHADOW:
     case GL_INT_SAMPLER_CUBE:
     case GL_UNSIGNED_INT_SAMPLER_CUBE:
         return GCT_SAMPLERCUBE;
+    case GL_SAMPLER_CUBE_SHADOW:
+        return GCT_SAMPLERCUBESHADOW;
     case GL_SAMPLER_1D_SHADOW:
     case GL_SAMPLER_1D_ARRAY_SHADOW:
         return GCT_SAMPLER1DSHADOW;
     case GL_SAMPLER_2D_SHADOW:
     case GL_SAMPLER_2D_RECT_SHADOW:
-    case GL_SAMPLER_2D_ARRAY_SHADOW:
         return GCT_SAMPLER2DSHADOW;
+    case GL_SAMPLER_2D_ARRAY_SHADOW:
+        return GCT_SAMPLER2DARRAYSHADOW;
     case GL_INT:
         return GCT_INT1;
     case GL_INT_VEC2:
@@ -317,6 +319,8 @@ static EShLanguage getShLanguage(GpuProgramType type)
     case GPT_HULL_PROGRAM:      return EShLangTessControl;
     case GPT_DOMAIN_PROGRAM:    return EShLangTessEvaluation;
     case GPT_COMPUTE_PROGRAM:   return EShLangCompute;
+    case GPT_MESH_PROGRAM:      return EShLangMeshNV;
+    case GPT_TASK_PROGRAM:      return EShLangTaskNV;
         // clang-format on
     }
 
@@ -331,6 +335,13 @@ GLSLangProgram::GLSLangProgram(ResourceManager* creator, const String& name, Res
     {
         setupBaseParamDictionary();
         memset(&DefaultTBuiltInResource.limits, 1, sizeof(TLimits));
+
+        if(sizeof(TBuiltInResource) == 420) // replace with build_info.h, when it is universally available
+        {
+            // copy VK_NV_mesh_shader limits to VK_EXT_mesh_shader
+            memcpy(&DefaultTBuiltInResource.maxMeshViewCountNV + 1, &DefaultTBuiltInResource.maxMeshOutputVerticesNV,
+                   9 * sizeof(int));
+        }
     }
 }
 
@@ -345,7 +356,7 @@ const String& GLSLangProgram::getLanguage(void) const
 }
 
 bool GLSLangProgram::isSupported() const
-{   bool ret = !mCompileError;
+{   bool ret = !mCompileError && isRequiredCapabilitiesSupported();
     if(mSyntaxCode != "glslang") // in case this is provided by user
         ret = ret && GpuProgramManager::isSyntaxSupported(mSyntaxCode);
     return ret;
@@ -396,6 +407,12 @@ void GLSLangProgram::prepareImpl()
     }
     shader.setPreamble(preamble.c_str());
 
+    size_t versionPos = mSource.find("OGRE_NATIVE_GLSL_VERSION_DIRECTIVE");
+    if(versionPos != String::npos)
+    {
+        mSource.replace(versionPos, 34, "#version 460\n");
+    }
+
     mSource = _resolveIncludes(mSource, this, mFilename, true);
     const char* source = mSource.c_str();
     const char* name = mFilename.empty() ? NULL : mFilename.c_str();
@@ -406,7 +423,15 @@ void GLSLangProgram::prepareImpl()
     if(mSyntaxCode == "gl_spirv")
         shader.setEnvClient(glslang::EShClientOpenGL, glslang::EShTargetOpenGL_450);
     else if(mSyntaxCode == "spirv")
+    {
         shader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
+
+        if(mType == GPT_MESH_PROGRAM || mType == GPT_TASK_PROGRAM)
+        {
+            shader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_2);
+            shader.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_4);
+        }
+    }
 
     // minimal version is 430 for explicit uniform location, but we use latest to get all features
     if (!shader.parse(&DefaultTBuiltInResource, 460, false, EShMsgSpvRules))
@@ -430,20 +455,29 @@ void GLSLangProgram::prepareImpl()
 
     auto intermediate = program.getIntermediate(stage);
     glslang::SpvOptions opts;
-    glslang::GlslangToSpv(*intermediate, mAssembly, &opts);
+    opts.disableOptimizer = false;
+    // glslang only runs the SPIR-V optimizer for GLSL when optimizeSize is set
+    opts.optimizeSize = true;
+
+    spv::SpvBuildLogger logger;
+    glslang::GlslangToSpv(*intermediate, mAssembly, &logger, &opts);
+
+    const auto messages = logger.getAllMessages();
+    if (!messages.empty())
+        LogManager::getSingleton().logWarning("GLSLang SPIR-V messages for " + mName + ":\n" + messages);
 
     getConstantDefinitions();
     program.buildReflection();
 
     int nuniforms = program.getNumLiveUniformVariables();
-    int blockIdx = -1;
+    int ogreUniformsIdx = -1;
     for(int i = 0; i < nuniforms; i++)
     {
         auto constType = mapToGCT(program.getUniformType(i));
         if(GpuConstantDefinition::isSampler(constType) || constType == GCT_UNKNOWN)
             continue;
 
-        blockIdx = program.getUniformBlockIndex(i);
+        int blockIdx = program.getUniformBlockIndex(i);
         auto isUBO = blockIdx != -1;
         auto uoffset = program.getUniformBufferOffset(i);
 
@@ -452,9 +486,14 @@ void GLSLangProgram::prepareImpl()
             auto uboName = String(program.getUniformBlockName(blockIdx));
             if(uboName != "OgreUniforms")
             {
+                if(mType == GPT_MESH_PROGRAM || mType == GPT_TASK_PROGRAM)
+                    continue; // SSBOs in mesh shaders are used for vertex buffers
+
+                // other blocks are backed by the shared parameters of the same name
                 GpuProgramManager::getSingleton().getSharedParameters(uboName);
-                // TODO: there is no public API to set the binding point and create the correct buffer yet
+                continue;
             }
+            ogreUniformsIdx = blockIdx;
         }
 
         auto utype = (const TType*)program.getUniformTType(i);
@@ -479,9 +518,10 @@ void GLSLangProgram::prepareImpl()
         }
     }
 
-    if (blockIdx != -1)
+    if (ogreUniformsIdx != -1)
     {
-        mConstantDefs->bufferSize = program.getUniformBlockSize(blockIdx) / 4;
+        // round up to a full vec4, as a trailing vec3 is padded to 4 elements above
+        mConstantDefs->bufferSize = (program.getUniformBlockSize(ogreUniformsIdx) + 15) / 16 * 4;
         mLogicalToPhysical.reset();
     }
 }

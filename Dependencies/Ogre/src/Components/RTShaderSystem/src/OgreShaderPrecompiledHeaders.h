@@ -40,6 +40,7 @@ THE SOFTWARE.
 #include "OgreHighLevelGpuProgramManager.h"
 #include "OgreRoot.h"
 #include "OgreException.h"
+#include "OgreFileSystemLayer.h"
 #include "OgreStringConverter.h"
 #include "OgreLogManager.h"
 #include "OgreSceneManager.h"
@@ -81,12 +82,12 @@ THE SOFTWARE.
 #include "OgreShaderExWBOIT.h"
 #include "OgreShaderCookTorranceLighting.h"
 #include "OgreShaderImageBasedLighting.h"
+#include "OgreShaderClusteredLightCulling.h"
 
 #include "OgreShaderProgramWriter.h"
 #include "OgreShaderProgramWriterManager.h"
 #include "OgreShaderCGProgramWriter.h"
 #include "OgreShaderGLSLProgramWriter.h"
-#include "OgreShaderGLSLESProgramWriter.h"
 
 // Fixed Function Library: Transform functions
 #define FFP_LIB_TRANSFORM                           "FFPLib_Transform"
@@ -113,11 +114,14 @@ THE SOFTWARE.
 
 namespace Ogre {
 namespace RTShader {
+/// Whether srs replaces other when render states are linked: the same type or the same FFP stage
+bool overridesSubRenderState(const SubRenderState* srs, const SubRenderState* other);
+
 class LayeredBlendingFactory : public SubRenderStateFactory
 {
 public:
     const String& getType() const override;
-    SubRenderState* createInstance(ScriptCompiler* compiler, PropertyAbstractNode* prop, TextureUnitState* texState,
+    SubRenderState* createInstance(const ScriptProperty& prop, TextureUnitState* texState,
                                    SGScriptTranslator* translator) override;
     void writeInstance(MaterialSerializer* ser, SubRenderState* subRenderState, const TextureUnitState* srcTextureUnit,
                        const TextureUnitState* dstTextureUnit) override;
@@ -131,8 +135,7 @@ class FFPTexturingFactory : public SubRenderStateFactory
 {
 public:
     const String& getType() const override;
-    SubRenderState* createInstance(ScriptCompiler* compiler, PropertyAbstractNode* prop, Pass* pass,
-                                   SGScriptTranslator* translator) override;
+    SubRenderState* createInstance(const ScriptProperty& prop, Pass* pass, SGScriptTranslator* translator) override;
     void writeInstance(MaterialSerializer* ser, SubRenderState* subRenderState, Pass* srcPass, Pass* dstPass) override;
 protected:
     SubRenderState* createInstanceImpl() override;

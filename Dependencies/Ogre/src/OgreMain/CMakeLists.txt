@@ -130,21 +130,21 @@ if (OGRE_CONFIG_ENABLE_ASTC)
 endif ()
 
 if (OGRE_CONFIG_ENABLE_ZIP)
-  include_directories(src/zip)
   list(APPEND HEADER_FILES include/OgreZip.h)
   list(APPEND SOURCE_FILES src/OgreZip.cpp src/zip/zip.c)
+
+  set_source_files_properties(src/zip/zip.c
+    PROPERTIES COMPILE_DEFINITIONS MINIZ_NO_STDIO)
+
+  if(UNIX)
+    set_source_files_properties(src/OgreDeflate.cpp
+      PROPERTIES COMPILE_FLAGS -Wno-unused-function)
+  endif()
 
   if(ANDROID)
     list(APPEND PLATFORM_SOURCE_FILES src/Android/OgreAPKZipArchive.cpp)
   endif()
 endif ()
-
-if(OGRE_CONFIG_FILESYSTEM_UNICODE)
-  set_source_files_properties(src/OgreFileSystem.cpp
-    PROPERTIES COMPILE_DEFINITIONS _OGRE_FILESYSTEM_ARCHIVE_UNICODE)
-  set_source_files_properties(src/OgreZip.cpp
-    PROPERTIES COMPILE_DEFINITIONS _OGRE_FILESYSTEM_ARCHIVE_UNICODE)
-endif()
 
 if(OGRE_PROFILING_REMOTERY_PATH)
   list(APPEND SOURCE_FILES ${OGRE_PROFILING_REMOTERY_PATH}/Remotery.c)
@@ -172,6 +172,7 @@ generate_export_header(OgreMain
 target_include_directories(OgreMain PUBLIC 
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>" 
   "$<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/include>"
+  "$<IF:$<BOOL:OGRE_CONFIG_ENABLE_ZIP>,$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/zip>,>"
   $<INSTALL_INTERFACE:include/OGRE>
   PRIVATE "${OGRE_PROFILING_REMOTERY_PATH}")
 
@@ -217,8 +218,19 @@ if (APPLE)
 endif ()
 target_link_libraries(OgreMain PUBLIC ${PLATFORM_LIBS} PRIVATE ${LIBRARIES} ${CMAKE_DL_LIBS})
 
+if(ANDROID)
+  target_link_libraries(OgreMain PRIVATE $<BUILD_INTERFACE:cpufeatures> log z)
+endif()
+
 # specify a precompiled header to use
 add_native_precompiled_header(OgreMain "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/src/OgreStableHeaders.h>")
+
+target_compile_options(OgreMain PRIVATE ${OGRE_FP_FLAGS})
+
+if(EMSCRIPTEN AND OGRE_CONFIG_ENABLE_WASM_SIMD)
+  # only needed to enable the SSE intrinsics header, which emscripten translates to wasm SIMD
+  target_compile_options(OgreMain PRIVATE -msse)
+endif()
 
 # install OgreMain
 ogre_config_lib(OgreMain TRUE)

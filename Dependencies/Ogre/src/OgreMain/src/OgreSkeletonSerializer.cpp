@@ -185,17 +185,13 @@ namespace Ogre {
         }
         
         // Write each bone
-        unsigned short numBones = pSkel->getNumBones();
-        unsigned short i;
-        for (i = 0; i < numBones; ++i)
+        for (Bone* pBone : pSkel->getBones())
         {
-            Bone* pBone = pSkel->getBone(i);
             writeBone(pSkel, pBone);
         }
         // Write parents
-        for (i = 0; i < numBones; ++i)
+        for (Bone* pBone : pSkel->getBones())
         {
-            Bone* pBone = pSkel->getBone(i);
             unsigned short handle = pBone->getHandle();
             Bone* pParent = static_cast<Bone*>(pBone->getParent());
             if (pParent != NULL) 
@@ -454,6 +450,9 @@ namespace Ogre {
         unsigned short handle;
         readShorts(stream, &handle, 1);
 
+        if (handle > pSkel->getNumBones())
+            OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, "Bone handles must be contiguous");
+
         // Create new bone
         Bone* pBone = pSkel->createBone(name, handle);
 
@@ -493,9 +492,25 @@ namespace Ogre {
         // unsigned short parentHandle   : parent bone
         readShorts(stream, &parentHandle, 1);
 
+        auto numBones = pSkel->getBones().size();
+        if (parentHandle >= numBones || childHandle >= numBones)
+            OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, "Bone handle out of range");
+
+        if (childHandle == parentHandle)
+            OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, "A bone cannot be parent of itself");
+
         // Find bones
         parent = pSkel->getBone(parentHandle);
         child = pSkel->getBone(childHandle);
+
+        // A malformed file can attach a bone below one of its own descendants. The
+        // resulting cycle makes derived transform updates recurse until the stack
+        // overflows, so reject it before modifying the graph.
+        for (const Node* p = parent; p; p = p->getParent())
+        {
+            if (p == child)
+                OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, "Bone parent cycle detected");
+        }
 
         // attach
         parent->addChild(child);
@@ -562,7 +577,9 @@ namespace Ogre {
         readShorts(stream, &boneHandle, 1);
 
         // Find bone
-        Bone *targetBone = pSkel->getBone(boneHandle);
+        if (boneHandle >= pSkel->getBones().size())
+            OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, "Animation track boneHandle out of range");
+        Bone* targetBone = pSkel->getBone(boneHandle);
 
         // Create track
         NodeAnimationTrack* pTrack = anim->createNodeTrack(boneHandle, targetBone);

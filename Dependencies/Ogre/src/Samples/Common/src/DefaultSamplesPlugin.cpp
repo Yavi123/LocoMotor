@@ -29,6 +29,8 @@
 
 #include "OgreComponents.h"
 
+#include <memory>
+
 #include "AtomicCounters.h"
 #include "BezierPatch.h"
 #include "BSP.h"
@@ -53,6 +55,7 @@
 #include "FacialAnimation.h"
 #include "Fresnel.h"
 #include "Grass.h"
+#include "GaussianSplatting.h"
 #ifdef HAVE_IMGUI
 #include "ImGuiDemo.h"
 #endif
@@ -62,6 +65,7 @@
 #ifdef OGRE_BUILD_COMPONENT_MESHLODGENERATOR
 #   include "MeshLod.h"
 #endif
+#include "MeshShaders.h"
 #include "NewInstancing.h"
 #include "OceanDemo.h"
 #include "ParticleFX.h"
@@ -95,6 +99,7 @@
 #endif
 #include "VolumeTex.h"
 #include "Water.h"
+#include "Gizmos.h"
 
 using namespace Ogre;
 using namespace OgreBites;
@@ -109,7 +114,6 @@ DefaultSamplesPlugin::DefaultSamplesPlugin() : SamplePlugin("DefaultSamplesPlugi
     addSample(new Sample_CameraTrack);
     addSample(new Sample_Character);
     addSample(new CSMShadows);
-#if OGRE_PLATFORM != OGRE_PLATFORM_WINRT
     addSample(new Sample_DynTex);
     addSample(new Sample_FacialAnimation);
     addSample(new Sample_Grass);
@@ -133,13 +137,13 @@ DefaultSamplesPlugin::DefaultSamplesPlugin() : SamplePlugin("DefaultSamplesPlugi
 #ifdef OGRE_BUILD_COMPONENT_MESHLODGENERATOR
     addSample(new Sample_MeshLod);
 #endif
+    addSample(new Sample_MeshShaders);
     addSample(new Sample_ParticleFX);
 #ifdef HAVE_PCZ_PLUGIN
     addSample(new Sample_PCZTest);
 #endif
     addSample(new Sample_ParticleGS);
     addSample(new Sample_Smoke);
-#endif // OGRE_PLATFORM_WINRT
     addSample(new Sample_SkeletalAnimation);
     addSample(new Sample_SkyBox);
     addSample(new Sample_SkyDome);
@@ -152,13 +156,15 @@ DefaultSamplesPlugin::DefaultSamplesPlugin() : SamplePlugin("DefaultSamplesPlugi
     addSample(new Sample_Tessellation);
     addSample(new Sample_PBR);
     addSample(new Sample_RectLight);
-#if defined(OGRE_BUILD_COMPONENT_RTSHADERSYSTEM) && OGRE_PLATFORM != OGRE_PLATFORM_WINRT
+    addSample(new Sample_GaussianSplatting);
+#if defined(OGRE_BUILD_COMPONENT_RTSHADERSYSTEM)
     addSample(new Sample_ShaderSystem);
     addSample(new Sample_ShaderSystemTexturedFog);
     addSample(new Sample_ShaderSystemMultiLight);
 #endif
     addSample(new Sample_BSP);
     addSample(new Sample_CelShading);
+    addSample(new Sample_Gizmos);
     addSample(new Sample_Compositor);
     addSample(new Sample_Compute);
     addSample(new Sample_CubeMapping);
@@ -183,20 +189,20 @@ DefaultSamplesPlugin::~DefaultSamplesPlugin()
 }
 
 #ifndef OGRE_STATIC_LIB
-static SamplePlugin* sp;
+static std::unique_ptr<SamplePlugin> sp;
 
 extern "C" void _OgreSampleExport dllStartPlugin(void);
 extern "C" void _OgreSampleExport dllStopPlugin(void);
 
 extern "C" _OgreSampleExport void dllStartPlugin()
 {
-    sp = new DefaultSamplesPlugin();
-    Root::getSingleton().installPlugin(sp);
+    sp = std::make_unique<DefaultSamplesPlugin>();
+    Root::getSingleton().installPlugin(sp.get());
 }
 
 extern "C" _OgreSampleExport void dllStopPlugin()
 {
-    Root::getSingleton().uninstallPlugin(sp);
-    delete sp;
+    Root::getSingleton().uninstallPlugin(sp.get());
+    sp.reset();
 }
 #endif

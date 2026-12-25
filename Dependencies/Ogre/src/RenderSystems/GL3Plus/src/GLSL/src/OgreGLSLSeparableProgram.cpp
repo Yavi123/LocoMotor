@@ -27,17 +27,48 @@
 */
 
 #include "OgreGLSLSeparableProgram.h"
-#include "OgreStringConverter.h"
 #include "OgreGLSLShader.h"
-#include "OgreGLSLProgramManager.h"
-#include "OgreGpuProgramManager.h"
-#include "OgreGLUtil.h"
 #include "OgreLogManager.h"
+#include "OgreGLSLProgramManager.h"
 #include "OgreGLUniformCache.h"
 #include "OgreGL3PlusStateCacheManager.h"
 
 namespace Ogre
 {
+    /** Warn when a separable program mixes stages across the GLSL 410
+        explicit-varying-location boundary.
+
+        `GLSL_GL3Support.glsl` gives the varyings a `layout(location)` from
+        GLSL 410 on, where `ARB_separate_shader_objects` became core.  A 410+
+        stage need not use the unified macros, so this is only a possibility:
+        if it does and another stage is older, the separately linked stages
+        leave the unqualified varyings undefined and the frame renders black.
+        A monolithic link matches the interface by name, so it is not affected.
+    */
+    static void warnOnMixedInterfaceLocations(const GLShaderList& shaders,
+                                              const String& programName)
+    {
+        int firstVersion = -1;
+        for (auto shader : shaders)
+        {
+            if (!shader)
+                continue;
+
+            const int version =
+                static_cast<GLSLShader*>(shader)->getShaderVersion();
+            if (firstVersion < 0)
+                firstVersion = version;
+            else if ((version >= 410) != (firstVersion >= 410))
+            {
+                LogManager::getSingleton().stream(LML_WARNING)
+                    << "GLSL program: possible varying location mismatch between "
+                       "shader stages: avoid mixing #version 410+ and below:\n"
+                    << programName;
+                return;
+            }
+        }
+    }
+
     GLSLSeparableProgram::GLSLSeparableProgram(const GLShaderList& shaders) :
         GLSLProgram(shaders)
     {
@@ -50,6 +81,8 @@ namespace Ogre
 
     void GLSLSeparableProgram::compileAndLink()
     {
+        warnOnMixedInterfaceLocations(mShaders, getCombinedName());
+
         // Ensure no monolithic programs are in use.
         OGRE_CHECK_GL_ERROR(glUseProgram(0));
         OGRE_CHECK_GL_ERROR(glGenProgramPipelines(1, &mGLProgramPipelineHandle));
@@ -67,13 +100,17 @@ namespace Ogre
             }
         }
 
+            #define GL_MESH_SHADER_BIT_NV 0x00000040
+            #define GL_TASK_SHADER_BIT_NV 0x00000080
             GLenum ogre2gltype[GPT_COUNT] = {
                 GL_VERTEX_SHADER_BIT,
                 GL_FRAGMENT_SHADER_BIT,
                 GL_GEOMETRY_SHADER_BIT,
                 GL_TESS_EVALUATION_SHADER_BIT,
                 GL_TESS_CONTROL_SHADER_BIT,
-                GL_COMPUTE_SHADER_BIT
+                GL_MESH_SHADER_BIT_NV,
+                GL_COMPUTE_SHADER_BIT,
+                GL_TASK_SHADER_BIT_NV
             };
 
             for (auto s : mShaders)
@@ -116,14 +153,7 @@ namespace Ogre
         GLuint progID = mShaders[fromProgType]->getGLProgramHandle();
         GLUniformCache* uniformCache = mShaders[fromProgType]->getUniformCache();
 
-        bool usesUBO = false;
-        if(const auto& ubo = static_cast<GLSLShader*>(mShaders[fromProgType])->getDefaultBuffer())
-        {
-            // we ignore ma
-            ubo->writeData(0, ubo->getSizeInBytes(), params->getConstantList().data(), true);
-            static_cast<GL3PlusHardwareBuffer*>(ubo.get())->bind();
-            usesUBO = true;
-        }
+        bool usesUBO = !params->hasLogicalIndexedParameters();
 
         // Iterate through uniform reference list and update uniform values
         for (const auto& it : params->getConstantDefinitions().map)
@@ -180,8 +210,10 @@ namespace Ogre
             case GCT_SAMPLER2D:
             case GCT_SAMPLER2DSHADOW:
             case GCT_SAMPLER2DARRAY:
+            case GCT_SAMPLER2DARRAYSHADOW:
             case GCT_SAMPLER3D:
             case GCT_SAMPLERCUBE:
+            case GCT_SAMPLERCUBESHADOW:
                 // Samplers handled like 1-element ints
             case GCT_INT1:
                 OGRE_CHECK_GL_ERROR(glProgramUniform1iv(progID, def->logicalIndex, glArraySize,

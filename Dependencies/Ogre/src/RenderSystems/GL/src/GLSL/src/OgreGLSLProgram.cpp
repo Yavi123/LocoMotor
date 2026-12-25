@@ -30,14 +30,12 @@ THE SOFTWARE.
 #include "OgreRenderSystem.h"
 #include "OgreRenderSystemCapabilities.h"
 #include "OgreStringConverter.h"
-#include "OgreGpuProgramManager.h"
 #include "OgreHighLevelGpuProgramManager.h"
 #include "OgreLogManager.h"
 
 #include "OgreGLSLProgram.h"
 #include "OgreGLSLExtSupport.h"
 #include "OgreGLSLLinkProgramManager.h"
-#include "OgreGLSLPreprocessor.h"
 
 namespace Ogre {
     namespace GLSL {
@@ -208,6 +206,8 @@ namespace Ogre {
             case GPT_COMPUTE_PROGRAM:
             case GPT_DOMAIN_PROGRAM:
             case GPT_HULL_PROGRAM:
+            case GPT_MESH_PROGRAM:
+            case GPT_TASK_PROGRAM:
                 break;
             }
             mGLShaderHandle = (size_t)glCreateShaderObjectARB(shaderType);

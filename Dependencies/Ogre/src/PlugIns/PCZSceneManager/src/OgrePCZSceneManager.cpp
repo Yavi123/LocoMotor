@@ -65,20 +65,22 @@ namespace Ogre
         // base scene manager class does that.
 
         // delete ALL portals
-        Portal * p;
-        PortalList::iterator i = mPortals.begin();
-        for (i = mPortals.begin(); i != mPortals.end(); i++)
+        for (auto& p : mPortals)
         {
-            p = *i;
             OGRE_DELETE p;
         }
         mPortals.clear();
 
-        // delete all the zones
-        for (ZoneMap::iterator j = mZones.begin();
-            j != mZones.end(); ++j)
+        for (auto& p : mAntiPortals)
         {
-            OGRE_DELETE j->second;
+            OGRE_DELETE p;
+        }
+        mAntiPortals.clear();
+
+        // delete all the zones
+        for (auto& z : mZones)
+        {
+            OGRE_DELETE z.second;
         }
         mZones.clear();
         mDefaultZone = 0;
@@ -94,20 +96,24 @@ namespace Ogre
     {
 
         // delete ALL portals
-        Portal * p;
-        PortalList::iterator i = mPortals.begin();
-        for (i = mPortals.begin(); i != mPortals.end(); i++)
+        for (auto& p : mPortals)
         {
-            p = *i;
             OGRE_DELETE p;
         }
         mPortals.clear();
 
+        for (auto& p : mAntiPortals)
+        {
+            OGRE_DELETE p;
+        }
+        mAntiPortals.clear();
+
         // delete all the zones
         for (ZoneMap::iterator j = mZones.begin();
             j != mZones.end(); ++j)
+        for (auto& z : mZones)
         {
-            OGRE_DELETE j->second;
+            OGRE_DELETE z.second;
         }
         mZones.clear();
 
@@ -144,8 +150,8 @@ namespace Ogre
         PCZone * homeZone = p->getCurrentHomeZone();
         if (homeZone)
         {
-            // inform zone of portal change. Do here since PCZone is abstract 
-            homeZone->setPortalsUpdated(true);   
+            // inform zone of portal change. Do here since PCZone is abstract
+            homeZone->setPortalsUpdated(true);
             homeZone->_removePortal(p);
         }
 
@@ -190,8 +196,8 @@ namespace Ogre
             PCZone * homeZone = thePortal->getCurrentHomeZone();
             if (homeZone)
             {
-                // inform zone of portal change 
-                homeZone->setPortalsUpdated(true);   
+                // inform zone of portal change
+                homeZone->setPortalsUpdated(true);
                 homeZone->_removePortal(thePortal);
             }
 
@@ -217,7 +223,7 @@ namespace Ogre
         PCZone* homeZone = p->getCurrentHomeZone();
         if (homeZone)
         {
-            // inform zone of portal change. Do here since PCZone is abstract 
+            // inform zone of portal change. Do here since PCZone is abstract
             homeZone->setPortalsUpdated(true);
             homeZone->_removeAntiPortal(p);
         }
@@ -255,7 +261,7 @@ namespace Ogre
             PCZone* homeZone = thePortal->getCurrentHomeZone();
             if (homeZone)
             {
-                // inform zone of portal change 
+                // inform zone of portal change
                 homeZone->setPortalsUpdated(true);
                 homeZone->_removeAntiPortal(thePortal);
             }
@@ -287,7 +293,7 @@ namespace Ogre
             // set the zone geometry
             newZone->setZoneGeometry(filename, parentNode);
         }
-        
+
         return newZone;
     }
 
@@ -302,7 +308,7 @@ namespace Ogre
             zone = i->second;
             return zone;
         }
-        return 0; // couldn't find the zone  
+        return 0; // couldn't find the zone
     }
 
     void PCZSceneManager::setZoneGeometry(const String & zoneName,
@@ -354,31 +360,18 @@ namespace Ogre
 
         // create visible bounds aab map entry
         mCamVisibleObjectsMap[c] = VisibleObjectsBoundsInfo();
-        
+
         // tell all the zones about the new camera
-        ZoneMap::iterator i;
-        PCZone * zone;
-        for (i = mZones.begin(); i != mZones.end(); i++)
+        PCZone *zone;
+        for (auto& z : mZones)
         {
-            zone = i->second;
-            zone->notifyCameraCreated( c );
+            zone = z.second;
+            zone->notifyCameraCreated(c);
         }
 
         return c;
     }
 
-    // Destroy a Scene Node by name.
-    void PCZSceneManager::destroySceneNode( const String &name )
-    {
-        SceneNode * on = ( getSceneNode( name ) );
-
-        if ( on != 0 )
-        {
-            // destroy the node
-            destroySceneNode( on );
-        }
-    }
-    
     // Destroy a scene node
     void PCZSceneManager::destroySceneNode(SceneNode* sn)
     {
@@ -386,7 +379,7 @@ namespace Ogre
         {
             // remove references to the node from zones
             removeSceneNode( sn );
-        
+
             // destroy the node
             SceneManager::destroySceneNode( sn );
         }
@@ -398,10 +391,9 @@ namespace Ogre
         SceneManager::clearScene();
 
         // delete all the zones
-        for (ZoneMap::iterator j = mZones.begin();
-            j != mZones.end(); ++j)
+        for (auto& z : mZones)
         {
-            OGRE_DELETE j->second;
+            OGRE_DELETE z.second;
         }
         mZones.clear();
         mDefaultZone = 0;
@@ -414,12 +406,11 @@ namespace Ogre
     void PCZSceneManager::setWorldGeometryRenderQueue(uint8 qid)
     {
         // tell all the zones about the new WorldGeometryRenderQueue
-        ZoneMap::iterator i;
         PCZone * zone;
-        for (i = mZones.begin(); i != mZones.end(); i++)
+        for (auto& z : mZones)
         {
-            zone = i->second;
-            zone->notifyWorldGeometryRenderQueue( qid );
+            zone = z.second;
+            zone->notifyWorldGeometryRenderQueue(qid);
         }
         // call the regular scene manager version
         SceneManager::setWorldGeometryRenderQueue(qid);
@@ -429,33 +420,15 @@ namespace Ogre
     void PCZSceneManager::_renderScene(Camera* cam, Viewport *vp, bool includeOverlays)
     {
         // notify all the zones that a scene render is starting
-        ZoneMap::iterator i;
         PCZone * zone;
-        for (i = mZones.begin(); i != mZones.end(); i++)
+        for (auto& z : mZones)
         {
-            zone = i->second;
+            zone = z.second;
             zone->notifyBeginRenderScene();
         }
 
         // do the regular _renderScene
         SceneManager::_renderScene(cam, vp, includeOverlays);
-    }
-
-    /* enable/disable sky rendering */
-    void PCZSceneManager::enableSky(bool onoff)
-    {
-        if (getSkyBoxNode())
-        {
-            setSkyBoxEnabled(onoff);
-        }
-        else if (getSkyDomeNode())
-        {
-            setSkyDomeEnabled(onoff);
-        }
-        else if (getSkyPlaneNode())
-        {
-            setSkyPlaneEnabled(onoff);
-        }
     }
 
     /* Set the zone which contains the sky node */
@@ -466,25 +439,12 @@ namespace Ogre
             // if no zone specified, use default zone
             zone = mDefaultZone;
         }
-        if (auto node = (PCZSceneNode*)getSkyBoxNode())
+        if (auto node = (PCZSceneNode*)getSkyNode())
         {
             node->setHomeZone(zone);
             node->anchorToHomeZone(zone);
             zone->setHasSky(true);
         }
-        if (auto node = (PCZSceneNode*)getSkyDomeNode())
-        {
-            node->setHomeZone(zone);
-            node->anchorToHomeZone(zone);
-            zone->setHasSky(true);
-        }
-        if (auto node = (PCZSceneNode*)getSkyPlaneNode())
-        {
-            node->setHomeZone(zone);
-            node->anchorToHomeZone(zone);
-            zone->setHasSky(true);
-        }
-        
     }
 
     //-----------------------------------------------------------------------
@@ -507,9 +467,9 @@ namespace Ogre
         _updatePCZSceneNodes();
         // calculate zones affected by each light
         _calcZonesAffectedByLights(cam);
-        // clear update flags at end so user triggered updated are 
-        // not cleared prematurely 
-        _clearAllZonesPortalUpdateFlag(); 
+        // clear update flags at end so user triggered updated are
+        // not cleared prematurely
+        _clearAllZonesPortalUpdateFlag();
     }
 
     /** Update the zone data for every zone portal in the scene */
@@ -517,15 +477,11 @@ namespace Ogre
     void PCZSceneManager::_updatePortalZoneData(void)
     {
         PCZone * zone;
-        ZoneMap::iterator zit = mZones.begin();
-
-        while ( zit != mZones.end() )
+        for (auto& z : mZones)
         {
-            zone = zit->second;
+            zone = z.second;
             // this callchecks for portal zone changes & applies zone data changes as necessary
-            zone->updatePortalsZoneData(); 
-            // proceed to next zone in the list
-            ++zit;
+            zone->updatePortalsZoneData();
         }
     }
 
@@ -533,38 +489,31 @@ namespace Ogre
     void PCZSceneManager::_dirtyNodeByMovingPortals(void)
     {
         PCZone * zone;
-        ZoneMap::iterator zit = mZones.begin();
-
-        while ( zit != mZones.end() )
+        for (auto& z : mZones)
         {
-            zone = zit->second;
-            // this call mark nodes dirty base on moving portals 
-            zone->dirtyNodeByMovingPortals(); 
+            zone = z.second;
+            // this call mark nodes dirty base on moving portals
+            zone->dirtyNodeByMovingPortals();
             // proceed to next zone in the list
-            ++zit;
         }
     }
 
-    /* Update all PCZSceneNodes. 
+    /* Update all PCZSceneNodes.
     */
     void PCZSceneManager::_updatePCZSceneNodes(void)
     {
-        SceneNodeList::iterator it = mSceneNodes.begin();
         PCZSceneNode * pczsn;
-
-        while ( it != mSceneNodes.end() )
+        for (auto& n : mSceneNodes)
         {
-            pczsn = (PCZSceneNode*)*it;
+            pczsn = (PCZSceneNode*)n;
             if (pczsn->isMoved() && pczsn->isEnabled())
             {
-                // Update a single entry 
+                // Update a single entry
                 _updatePCZSceneNode(pczsn);
 
                 // reset moved state.
                 pczsn->setMoved(false);
             }
-            // proceed to next entry in the list
-            ++it;
         }
     }
 
@@ -575,20 +524,20 @@ namespace Ogre
         MovableObjectCollection* lights =
             getMovableObjectCollection(PCZLightFactory::FACTORY_TYPE_NAME);
         {
-                OGRE_LOCK_MUTEX(lights->mutex);
+            OGRE_LOCK_MUTEX(lights->mutex);
 
             MovableObjectIterator it(lights->map.begin(), lights->map.end());
 
             while(it.hasMoreElements())
             {
                 PCZLight* l = static_cast<PCZLight*>(it.getNext());
-                if(l->getNeedsUpdate()) 
+                if(l->getNeedsUpdate())
                 {
-                    // only update if necessary 
-                    l->updateZones(((PCZSceneNode*)(cam->getParentSceneNode()))->getHomeZone(), mFrameCount);   
+                    // only update if necessary
+                    l->updateZones(((PCZSceneNode*)(cam->getParentSceneNode()))->getHomeZone(), mFrameCount);
                 }
-                // clear update flag 
-                l->clearNeedsUpdate();   
+                // clear update flag
+                l->clearNeedsUpdate();
             }
         }
     }
@@ -596,7 +545,7 @@ namespace Ogre
     //-----------------------------------------------------------------------
     // Update all the zone info for a given node.  This function
     // makes sure the home zone of the node is correct, and references
-    // to any zones it is visiting are added and a reference to the 
+    // to any zones it is visiting are added and a reference to the
     // node is added to the visitor lists of any zone it is visiting.
     //
     void PCZSceneManager::_updatePCZSceneNode( PCZSceneNode * pczsn )
@@ -605,7 +554,7 @@ namespace Ogre
         if (!mDefaultZone)
             return;
 
-        // Skip if the node is the sceneroot node 
+        // Skip if the node is the sceneroot node
         if (pczsn == getRootSceneNode())
             return;
 
@@ -620,7 +569,7 @@ namespace Ogre
         *    then add the node to the connected zone as a visitor
         * 2) Recurse into visited zones in case the node spans several zones
         */
-        // (recursively) check each portal of home zone to see if the node is touching 
+        // (recursively) check each portal of home zone to see if the node is touching
         if (pczsn->getHomeZone() &&
             pczsn->allowedToVisit() == true)
         {
@@ -631,7 +580,7 @@ namespace Ogre
         pczsn->updateZoneData();
     }
 
-    /** Removes all references to the node from every zone in the scene.  
+    /** Removes all references to the node from every zone in the scene.
     */
     void PCZSceneManager::removeSceneNode( SceneNode * sn )
     {
@@ -703,19 +652,18 @@ namespace Ogre
             while(it.hasMoreElements())
             {
                 PCZLight* l = static_cast<PCZLight*>(it.getNext());
-                if(l) 
+                if(l)
                 {
                     // no need to check, this function does that anyway. if exists, is erased.
-                    l->removeZoneFromAffectedZonesList(zone);   
+                    l->removeZoneFromAffectedZonesList(zone);
                 }
             }
         }
         // if not destroying scene nodes, then make sure any nodes who have
         // this zone as homezone are set to have 0 for a homezone
-        for (SceneNodeList::iterator i = mSceneNodes.begin();
-            i != mSceneNodes.end(); ++i)
+        for (auto& n : mSceneNodes)
         {
-            PCZSceneNode * pczsn = (PCZSceneNode*)*i;
+            PCZSceneNode * pczsn = (PCZSceneNode*)n;
             if (!destroySceneNodes)
             {
                 if (pczsn->getHomeZone() == zone)
@@ -751,7 +699,7 @@ namespace Ogre
     *       the function will do its best to find the proper zone for the node using
     *       bounding box volume testing.  This CAN fail to find the correct zone in
     *       some scenarios, so it is best for the user to EXPLICITLY set the home
-    *       zone of the node when the node is added to the scene using 
+    *       zone of the node when the node is added to the scene using
     *       PCZSceneNode::setHomeZone()
     */
     void PCZSceneManager::_updateHomeZone( PCZSceneNode * pczsn, bool allowBackTouches )
@@ -786,7 +734,7 @@ namespace Ogre
         else
         {
             // the node hasn't had it's home zone set yet, so do our best to
-            // find the home zone using volume testing.  
+            // find the home zone using volume testing.
             Vector3 nodeCenter = pczsn->_getDerivedPosition();
             PCZone * bestZone = findZoneForPoint(nodeCenter);
             // set the best zone as the node's home zone
@@ -807,11 +755,9 @@ namespace Ogre
         PCZone * bestZone = mDefaultZone;
         Real bestVolume = Ogre::Math::POS_INFINITY;
 
-        ZoneMap::iterator zit = mZones.begin();
-
-        while ( zit != mZones.end() )
+        for (auto& z : mZones)
         {
-            zone = zit->second;
+            zone = z.second;
             AxisAlignedBox aabb;
             zone->getAABB(aabb);
             SceneNode * enclosureNode = zone->getEnclosureNode();
@@ -831,8 +777,6 @@ namespace Ogre
                     bestVolume = aabb.volume();
                 }
             }
-            // proceed to next zone in the list
-            ++zit;
         }
         return bestZone;
     }
@@ -840,32 +784,29 @@ namespace Ogre
     // create any zone-specific data necessary for all zones for the given node
     void PCZSceneManager::createZoneSpecificNodeData(PCZSceneNode * node)
     {
-        ZoneMap::iterator i;
         PCZone * zone;
-        for (i = mZones.begin(); i != mZones.end(); i++)
+        for (auto& z : mZones)
         {
-            zone = i->second;
+            zone = z.second;
             if (zone->requiresZoneSpecificNodeData())
             {
                 zone->createNodeZoneData(node);
             }
-        }       
+        }
     }
 
     // create any zone-specific data necessary for all nodes for the given zone
     void PCZSceneManager::createZoneSpecificNodeData(PCZone * zone)
     {
-        SceneNodeList::iterator it = mSceneNodes.begin();
         PCZSceneNode * pczsn;
         if (zone->requiresZoneSpecificNodeData())
         {
-            while ( it != mSceneNodes.end() )
+            for (auto& n : mSceneNodes)
             {
-                pczsn = (PCZSceneNode*)*it;
-                // create zone specific data for the node 
+                pczsn = (PCZSceneNode*)n;
+                // create zone specific data for the node
                 zone->createNodeZoneData(pczsn);
                 // proceed to next entry in the list
-                ++it;
             }
         }
     }
@@ -994,30 +935,26 @@ namespace Ogre
         }
     }
 
-    /* Attempt to automatically connect unconnected portals to proper target zones 
+    /* Attempt to automatically connect unconnected portals to proper target zones
         * by looking for matching portals in other zones which are at the same location
         */
     void PCZSceneManager::connectPortalsToTargetZonesByLocation(void)
     {
         // go through every zone to find portals
-        ZoneMap::iterator i, iend;
         PCZone* zone;
-        iend = mZones.end();
         bool foundMatch;
-        for (i = mZones.begin(); i != iend; i++)
+        for (auto& z : mZones)
         {
-            zone = i->second;
+            zone = z.second;
             // go through all the portals in the zone
             Portal* portal;
-            PortalList::iterator pi, piend;
-            piend = zone->mPortals.end();
-            for (pi = zone->mPortals.begin(); pi != piend; pi++)
+            for (auto& p : zone->mPortals)
             {
-                portal = *pi;
+                portal = p;
                 //portal->updateDerivedValues();
                 if (portal->getTargetZone() == 0)
                 {
-                    // this is a portal without a connected zone - look for 
+                    // this is a portal without a connected zone - look for
                     // a matching portal in another zone
                     PCZone* zone2;
                     ZoneMap::iterator j= mZones.begin();
@@ -1044,13 +981,13 @@ namespace Ogre
                     if (foundMatch == false)
                     {
                         // error, didn't find a matching portal!
-                        OGRE_EXCEPT(Exception::ERR_ITEM_NOT_FOUND, 
-                            "Could not find matching portal for portal " + portal->getName(), 
+                        OGRE_EXCEPT(Exception::ERR_ITEM_NOT_FOUND,
+                            "Could not find matching portal for portal " + portal->getName(),
                             "PCZSceneManager::connectPortalsToTargetZonesByLocation");
 
                     }
                 }
-            }           
+            }
         }
     }
 
@@ -1086,7 +1023,7 @@ namespace Ogre
         // clear the list of visible nodes
         mVisible.clear();
 
-        // turn off sky 
+        // turn off sky
         enableSky(false);
 
         // remove all extra culling planes
@@ -1101,18 +1038,18 @@ namespace Ogre
         // walk the zones, starting from the camera home zone,
         // adding all visible scene nodes to the mVisibles list
         cameraHomeZone->setLastVisibleFrame(mFrameCount);
-        cameraHomeZone->findVisibleNodes((PCZCamera*)cam, 
-                                          mVisible, 
+        cameraHomeZone->findVisibleNodes((PCZCamera*)cam,
+                                          mVisible,
                                           getRenderQueue(),
-                                          visibleBounds, 
+                                          visibleBounds,
                                           onlyShadowCasters,
                                           getDisplaySceneNodes(),
                                           getShowBoundingBoxes());
     }
 
-    void PCZSceneManager::findNodesIn( const AxisAlignedBox &box, 
-                                       PCZSceneNodeList &list, 
-                                       PCZone * startZone, 
+    void PCZSceneManager::findNodesIn( const AxisAlignedBox &box,
+                                       PCZSceneNodeList &list,
+                                       PCZone * startZone,
                                        PCZSceneNode *exclude )
     {
         PortalList visitedPortals;
@@ -1124,19 +1061,18 @@ namespace Ogre
         else
         {
             // no start zone specified, so check all zones
-            ZoneMap::iterator i;
             PCZone * zone;
-            for (i = mZones.begin(); i != mZones.end(); i++)
+            for (const auto& z : mZones)
             {
-                zone = i->second;
+                zone = z.second;
                 zone->_findNodes( box, list, visitedPortals, false, false, exclude );
             }
         }
     }
 
-    void PCZSceneManager::findNodesIn( const Sphere &sphere, 
-                                       PCZSceneNodeList &list, 
-                                       PCZone * startZone, 
+    void PCZSceneManager::findNodesIn( const Sphere &sphere,
+                                       PCZSceneNodeList &list,
+                                       PCZone * startZone,
                                        PCZSceneNode *exclude  )
     {
         PortalList visitedPortals;
@@ -1148,19 +1084,18 @@ namespace Ogre
         else
         {
             // no start zone specified, so check all zones
-            ZoneMap::iterator i;
             PCZone * zone;
-            for (i = mZones.begin(); i != mZones.end(); i++)
+            for (const auto& z : mZones)
             {
-                zone = i->second;
+                zone = z.second;
                 zone->_findNodes( sphere, list, visitedPortals, false, false, exclude );
             }
         }
     }
 
-    void PCZSceneManager::findNodesIn( const PlaneBoundedVolume &volume, 
-                                       PCZSceneNodeList &list, 
-                                       PCZone * startZone, 
+    void PCZSceneManager::findNodesIn( const PlaneBoundedVolume &volume,
+                                       PCZSceneNodeList &list,
+                                       PCZone * startZone,
                                        PCZSceneNode *exclude )
     {
         PortalList visitedPortals;
@@ -1172,19 +1107,18 @@ namespace Ogre
         else
         {
             // no start zone specified, so check all zones
-            ZoneMap::iterator i;
             PCZone * zone;
-            for (i = mZones.begin(); i != mZones.end(); i++)
+            for (const auto& z : mZones)
             {
-                zone = i->second;
+                zone = z.second;
                 zone->_findNodes( volume, list, visitedPortals, false, false, exclude );
             }
         }
     }
 
-    void PCZSceneManager::findNodesIn( const Ray &r, 
-                                       PCZSceneNodeList &list, 
-                                       PCZone * startZone, 
+    void PCZSceneManager::findNodesIn( const Ray &r,
+                                       PCZSceneNodeList &list,
+                                       PCZone * startZone,
                                        PCZSceneNode *exclude  )
     {
         PortalList visitedPortals;
@@ -1195,11 +1129,10 @@ namespace Ogre
         }
         else
         {
-            ZoneMap::iterator i;
             PCZone * zone;
-            for (i = mZones.begin(); i != mZones.end(); i++)
+            for (const auto& z : mZones)
             {
-                zone = i->second;
+                zone = z.second;
                 zone->_findNodes( r, list, visitedPortals, false, false, exclude );
             }
         }
@@ -1235,17 +1168,16 @@ namespace Ogre
             return true;
         }
         // send option to each zone
-        ZoneMap::iterator i;
         PCZone * zone;
-        for (i = mZones.begin(); i != mZones.end(); i++)
+        for (const auto& z : mZones)
         {
-            zone = i->second;
-             if (zone->setOption(key, val ) == true)
-             {
-                 return true;
-             }
+            zone = z.second;
+            if (zone->setOption(key, val ) == true)
+            {
+                return true;
+            }
         }
-        
+
         // try regular scenemanager option
         return SceneManager::setOption( key, val );
 
@@ -1321,20 +1253,17 @@ namespace Ogre
     // clear portal update flag from all zones
     void PCZSceneManager::_clearAllZonesPortalUpdateFlag(void)
     {
-        ZoneMap::iterator zoneIterator = mZones.begin();
-
-        while ( zoneIterator != mZones.end() )
+        for (const auto& z : mZones)
         {
-            (zoneIterator->second)->setPortalsUpdated(false);
-            zoneIterator++;
+            z.second->setPortalsUpdated(false);
         }
     }
     //---------------------------------------------------------------------
     /// See SceneManager::prepareShadowTextures.
-    void PCZSceneManager::prepareShadowTextures(Camera* cam, Viewport* vp, const LightList* lightList)
+    void PCZSceneManager::updateShadowTextures(Camera* cam, Viewport* vp, const LightList* lightList)
     {
         mActiveCameraZone = ((PCZSceneNode*)cam->getParentSceneNode())->getHomeZone();
-        SceneManager::prepareShadowTextures(cam, vp);
+        SceneManager::updateShadowTextures(cam, vp);
     }
 
     //-----------------------------------------------------------------------

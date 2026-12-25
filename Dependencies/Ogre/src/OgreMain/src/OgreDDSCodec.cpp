@@ -30,6 +30,9 @@ THE SOFTWARE.
 
 #include "OgreDDSCodec.h"
 #include "OgreImage.h"
+#include "OgreRoot.h"
+
+#include <climits>
 
 namespace Ogre {
     // Internal DDS structure definitions
@@ -157,6 +160,12 @@ namespace {
     const uint32 D3DFMT_R32F            = 114;
     const uint32 D3DFMT_G32R32F         = 115;
     const uint32 D3DFMT_A32B32G32R32F   = 116;
+
+    void readOrThrow(const DataStreamPtr& stream, void* buf, size_t count)
+    {
+        if (stream->read(buf, count) != count)
+            OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, "DDS file is truncated: " + stream->getName());
+    }
 }
 
     //---------------------------------------------------------------------
@@ -189,11 +198,12 @@ namespace {
     }
     //---------------------------------------------------------------------
     DDSCodec::DDSCodec():
-        mType("dds")
+        mType("dds"),
+        mDecodeEnforce(false)
     { 
     }
     //---------------------------------------------------------------------
-    void DDSCodec::encodeToFile(const Any& input, const String& outFileName) const
+    DataStreamPtr DDSCodec::encode(const Any& input) const
     {
         Image* image = any_cast<Image*>(input);
 
@@ -402,21 +412,41 @@ namespace {
                 dataPtr = tmpData;
             }
 
-            try
-            {
-                // Write the file
-                std::ofstream of;
-                of.open(outFileName.c_str(), std::ios_base::binary|std::ios_base::out);
-                of.write((const char *)&ddsMagic, sizeof(uint32));
-                of.write((const char *)&ddsHeader, DDS_HEADER_SIZE);
-                // XXX flipEndian on each pixel chunk written unless isFloat32r ?
-                of.write(dataPtr, image->getSize());
-                of.close();
-            }
-            catch(...)
-            {
-            }
+            size_t totalSize = sizeof(uint32) + DDS_HEADER_SIZE + image->getSize();
+            auto pMemStream = OGRE_NEW Ogre::MemoryDataStream(totalSize);
+
+            pMemStream->write(&ddsMagic, sizeof(uint32));
+            pMemStream->write(&ddsHeader, DDS_HEADER_SIZE);
+            pMemStream->write(dataPtr, image->getSize());
+            pMemStream->seek(0);
+
             delete [] tmpData;
+
+            return Ogre::DataStreamPtr(pMemStream);
+        }
+    }
+    //---------------------------------------------------------------------
+    void DDSCodec::encodeToFile(const Any& input, const String& outFileName) const
+    {
+        DataStreamPtr strm = encode(input);
+
+        try
+        {
+            // Write the file
+            DataStreamPtr of = Root::createFileStream(outFileName, "", true);
+
+            const size_t buffSize = 4096;
+            char buffer[buffSize];
+
+            while (!strm->eof()) {
+                size_t bytesRead = strm->read(buffer, buffSize);
+                of->write(buffer, bytesRead);
+            }
+
+            of->close();
+        }
+        catch(...)
+        {
         }
     }
     //---------------------------------------------------------------------
@@ -740,32 +770,34 @@ namespace {
         Image* image = any_cast<Image*>(output);
         // Read 4 character code
         uint32 fileType;
-        stream->read(&fileType, sizeof(uint32));
+        readOrThrow(stream, &fileType, sizeof(uint32));
         flipEndian(&fileType, sizeof(uint32));
         
         if (FOURCC('D', 'D', 'S', ' ') != fileType)
         {
-            OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, 
-                "This is not a DDS file!", "DDSCodec::decode");
+            OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, "This is not a DDS file");
         }
         
         // Read header in full
         DDSHeader header;
-        stream->read(&header, sizeof(DDSHeader));
+        readOrThrow(stream, &header, sizeof(DDSHeader));
 
         // Endian flip if required, all 32-bit values
         flipEndian(&header, 4, sizeof(DDSHeader) / 4);
 
         // Check some sizes
-        if (header.size != DDS_HEADER_SIZE)
+        if (header.size != DDS_HEADER_SIZE || header.pixelFormat.size != DDS_PIXELFORMAT_SIZE)
         {
-            OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, 
-                "DDS header size mismatch!", "DDSCodec::decode");
+            OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, "DDS header size mismatch");
         }
-        if (header.pixelFormat.size != DDS_PIXELFORMAT_SIZE)
+
+        // prevent overflow in size calculations
+        // this allows a single 64GB texture and is much larger than any current hardware support
+        const uint32 MAX_IMAGE_DIMENSION = USHRT_MAX;
+        if (header.width == 0 || header.height == 0 || header.width > MAX_IMAGE_DIMENSION ||
+            header.height > MAX_IMAGE_DIMENSION)
         {
-            OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, 
-                "DDS header size mismatch!", "DDSCodec::decode");
+            OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, "DDS file has invalid width or height");
         }
 
         uint32 imgDepth = 1; // (deal with volume later)
@@ -773,7 +805,7 @@ namespace {
         uint32 num_mipmaps = 0;
         PixelFormat format = PF_UNKNOWN;
 
-        if (header.caps.caps1 & DDSCAPS_MIPMAP)
+        if ((header.caps.caps1 & DDSCAPS_MIPMAP) && header.mipMapCount > 1)
         {
             num_mipmaps = static_cast<uint8>(header.mipMapCount - 1);
         }
@@ -791,6 +823,10 @@ namespace {
         else if (header.caps.caps2 & DDSCAPS2_VOLUME)
         {
             imgDepth = header.depth;
+            if (imgDepth == 0 || imgDepth > MAX_IMAGE_DIMENSION)
+            {
+                OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, "DDS volume texture has invalid depth");
+            }
         }
         // Pixel format
         PixelFormat sourceFormat = PF_UNKNOWN;
@@ -801,10 +837,10 @@ namespace {
             if(header.pixelFormat.fourCC == FOURCC('D', 'X', '1', '0'))
             {
                 DDSExtendedHeader extHeader;
-                stream->read(&extHeader, sizeof(DDSExtendedHeader));
+                readOrThrow(stream, &extHeader, sizeof(DDSExtendedHeader));
 
                 // Endian flip if required, all 32-bit values
-                flipEndian(&header, sizeof(DDSExtendedHeader));
+                flipEndian(&extHeader, 4, sizeof(DDSExtendedHeader) / 4);
                 sourceFormat = convertDXToOgreFormat(extHeader.dxgiFormat);
             }
             else
@@ -824,7 +860,8 @@ namespace {
         if (PixelUtil::isCompressed(sourceFormat))
         {
             if (Root::getSingleton().getRenderSystem() == NULL ||
-                !Root::getSingleton().getRenderSystem()->getCapabilities()->hasCapability(RSC_TEXTURE_COMPRESSION_DXT))
+                !Root::getSingleton().getRenderSystem()->getCapabilities()->hasCapability(RSC_TEXTURE_COMPRESSION_DXT) ||
+                mDecodeEnforce)
             {
                 // We'll need to decompress
                 decompressDXT = true;
@@ -840,7 +877,7 @@ namespace {
                     // from which the 16-bit samples are calculated may have been
                     // 32-bit so can benefit from this.
                     DXTColourBlock block;
-                    stream->read(&block, sizeof(DXTColourBlock));
+                    readOrThrow(stream, &block, sizeof(DXTColourBlock));
                     flipEndian(&(block.colour_0), sizeof(uint16));
                     flipEndian(&(block.colour_1), sizeof(uint16));
                     // skip back since we'll need to read this again
@@ -933,7 +970,7 @@ namespace {
                                         sourceFormat == PF_DXT3)
                                     {
                                         // explicit alpha
-                                        stream->read(&eAlpha, sizeof(DXTExplicitAlphaBlock));
+                                        readOrThrow(stream, &eAlpha, sizeof(DXTExplicitAlphaBlock));
                                         flipEndian(eAlpha.alphaRow, sizeof(uint16), 4);
                                         unpackDXTAlpha(eAlpha, tempColours) ;
                                     }
@@ -941,13 +978,13 @@ namespace {
                                         sourceFormat == PF_DXT5)
                                     {
                                         // interpolated alpha
-                                        stream->read(&iAlpha, sizeof(DXTInterpolatedAlphaBlock));
+                                        readOrThrow(stream, &iAlpha, sizeof(DXTInterpolatedAlphaBlock));
                                         flipEndian(&(iAlpha.alpha_0), sizeof(uint16));
                                         flipEndian(&(iAlpha.alpha_1), sizeof(uint16));
                                         unpackDXTAlpha(iAlpha, tempColours) ;
                                     }
                                     // always read colour
-                                    stream->read(&col, sizeof(DXTColourBlock));
+                                    readOrThrow(stream, &col, sizeof(DXTColourBlock));
                                     flipEndian(&(col.colour_0), sizeof(uint16));
                                     flipEndian(&(col.colour_1), sizeof(uint16));
                                     unpackDXTColour(sourceFormat, col, tempColours);
@@ -994,7 +1031,7 @@ namespace {
                         // load directly
                         // DDS format lies! sizeOrPitch is not always set for DXT!!
                         size_t dxtSize = PixelUtil::getMemorySize(width, height, depth, format);
-                        stream->read(destPtr, dxtSize);
+                        readOrThrow(stream, destPtr, dxtSize);
                         destPtr = static_cast<void*>(static_cast<uchar*>(destPtr) + dxtSize);
                     }
 
@@ -1006,7 +1043,7 @@ namespace {
                     {
                         for (size_t y = 0; y < height; ++y)
                         {
-                            stream->read(destPtr, dstPitch);
+                            readOrThrow(stream, destPtr, dstPitch);
                             destPtr = static_cast<void*>(static_cast<uchar*>(destPtr) + dstPitch);
                         }
                     }
@@ -1042,6 +1079,14 @@ namespace {
 
         return BLANKSTRING;
 
+    }
+    //---------------------------------------------------------------------
+    bool DDSCodec::setParameter(const String& name, const String& value)
+    {
+        if (name == "decode_enforce")
+            return StringConverter::parse(value, mDecodeEnforce);
+
+        return false;
     }
     
 }

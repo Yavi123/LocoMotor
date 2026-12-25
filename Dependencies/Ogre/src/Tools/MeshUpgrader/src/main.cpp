@@ -35,7 +35,6 @@ THE SOFTWARE.
 #include "OgreLodConfig.h"
 
 #include <iostream>
-#include <sys/stat.h>
 
 using namespace std;
 using namespace Ogre;
@@ -57,6 +56,7 @@ R"HELP(Usage: OgreMeshUpgrader [opts] sourcefile [destfile]
 
   Upgrades or downgrades .mesh file versions.
 
+-h             = Display this help
 -v             = Display version information
 -pack          = Pack normals and tangents as int_10_10_10_2
 -optvtxcache   = Reorder the indexes to optimise vertex cache utilisation
@@ -67,7 +67,7 @@ R"HELP(Usage: OgreMeshUpgrader [opts] sourcefile [destfile]
 -f lodnumtris  = Fixed vertex reduction per LOD
 -el            = generate edge lists (for stencil shadows)
 -t             = Generate tangents (for normal mapping)
--ts [3|4]      = Tangent size (4 includes parity, default: 3)
+-ts [3|4]      = Tangent size (4 includes parity, default: 4)
 -tm            = Split tangent vertices at UV mirror points
 -tr            = Split tangent vertices where basis is rotated > 90 degrees
 -r             = DON'T reorganise buffers to recommended format
@@ -110,7 +110,7 @@ UpgradeOptions parseOpts(UnaryOptionList& unOpts, BinaryOptionList& binOpts)
     // Defaults
     opts.generateEdgeLists = false;
     opts.generateTangents = false;
-    opts.tangentUseParity = false;
+    opts.tangentUseParity = true;
     opts.tangentSplitMirrored = false;
     opts.tangentSplitRotated = false;
     opts.dontReorganise = false;
@@ -182,9 +182,7 @@ UpgradeOptions parseOpts(UnaryOptionList& unOpts, BinaryOptionList& binOpts)
 
     bi = binOpts.find("-ts");
     if (!bi->second.empty()) {
-        if (bi->second == "4") {
-            opts.tangentUseParity = true;
-		}
+        opts.tangentUseParity = bi->second == "4";
     }
 
     bi = binOpts.find("-V");
@@ -414,7 +412,7 @@ struct MeshResourceCreator : public MeshSerializerListener
     {
 		if(name->empty()) {
             OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS,
-                "The provided mesh file has an empty material name. See https://ogrecave.github.io/ogre/api/latest/_mesh-_tools.html#autotoc_md32");
+                "The provided mesh file has an empty material name. See https://ogrecave.github.io/ogre/api/latest/_mesh-_tools.html#empty-material-names");
 		}
         else {
             // create material because we do not load any .material files
@@ -438,6 +436,8 @@ struct MeshResourceCreator : public MeshSerializerListener
 
 int main(int numargs, char** args)
 {
+    MeshSerializer::enablePre1_8Formats(true);
+
     int retCode = 0;
 
     LogManager logMgr;
@@ -452,6 +452,7 @@ int main(int numargs, char** args)
         unOptList["-byte"] = true; // this is the only option now, dont error if specified
         unOptList["-e"] = true; // this is default, dont error if specified
 
+        unOptList["-h"] = false;
         unOptList["-el"] = false;
         unOptList["-t"] = false;
         unOptList["-tm"] = false;
@@ -473,6 +474,12 @@ int main(int numargs, char** args)
 
         int startIdx = findCommandLineOpts(numargs, args, unOptList, binOptList);
 
+        if (unOptList["-h"])
+        {
+            help();
+            return 0;
+        }
+
 		if (unOptList["-v"])
 		{
 			print_version();
@@ -482,7 +489,7 @@ int main(int numargs, char** args)
         if(numargs < 2 || numargs == startIdx)
         {
             help();
-            return -1;
+            return 1;
         }
 
         auto opts = parseOpts(unOptList, binOptList);
@@ -507,20 +514,22 @@ int main(int numargs, char** args)
         MeshManager::getSingleton().setBoundsPaddingFactor(0.0f);
 
         // Load the mesh
-        struct stat tagStat;
-
-        FILE* pFile = fopen( source.c_str(), "rb" );
-        if (!pFile) {
+        DataStreamPtr pFile;
+        try
+        {
+            pFile = Root::openFileStream(source, "");
+        }
+        catch (const Exception&)
+        {
             OGRE_EXCEPT(Exception::ERR_FILE_NOT_FOUND,
                 "File " + source + " not found.", "OgreMeshUpgrader");
         }
-        stat( source.c_str(), &tagStat );
-        MemoryDataStream* memstream = new MemoryDataStream(source, tagStat.st_size, true);
-        size_t result = fread( (void*)memstream->getPtr(), 1, tagStat.st_size, pFile );
-        if (result != size_t(tagStat.st_size))
+        MemoryDataStream* memstream = new MemoryDataStream(source, pFile->size(), true);
+        size_t result = pFile->read( (void*)memstream->getPtr(), pFile->size() );
+        if (result != pFile->size())
             OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR,
                 "Unexpected error while reading file " + source, "OgreMeshUpgrader");
-        fclose( pFile );
+        pFile->close();
 
         MeshPtr meshPtr = MeshManager::getSingleton().createManual("TmpConversionMesh", RGN_DEFAULT);
         Mesh* mesh = meshPtr.get();
@@ -560,6 +569,7 @@ int main(int numargs, char** args)
             if (existing) {
                 // safe
                 opts.generateTangents = false;
+                logMgr.logWarning("Mesh already has tangents, skipping generation");
             }
             if (opts.generateTangents) {
                 logMgr.logMessage("Generating tangent vectors...");

@@ -27,8 +27,6 @@ THE SOFTWARE.
 */
 #include "OgreStableHeaders.h"
 #include "OgreHardwarePixelBuffer.h"
-#include "OgreImage.h"
-#include "OgreRenderTexture.h"
 
 namespace Ogre 
 {
@@ -178,10 +176,11 @@ namespace Ogre
     }
     //-----------------------------------------------------------------------------    
     
-    RenderTexture *HardwarePixelBuffer::getRenderTarget(size_t zoffset)
+    RenderTexture *HardwarePixelBuffer::getRenderTarget(size_t zoffset) const
     {
         assert(mUsage & TU_RENDERTARGET);
-        return mSliceTRT.at(zoffset);
+        OgreAssert(zoffset < mSliceTRT.size(), "out of range");
+        return mSliceTRT[zoffset];
     }
     //-----------------------------------------------------------------------------    
 
@@ -191,4 +190,10 @@ namespace Ogre
             mSliceTRT[zoffset] = NULL;
     }
 
+
+    String HardwarePixelBuffer::getNameForRenderTexture(const String& parentName, uint32 layer) const
+    {
+        // the parent texture can either have multiple slices or faces - so we can call both layer here
+        return StringUtil::format("%s:layer%d", parentName.c_str(), layer);
+    }
 }

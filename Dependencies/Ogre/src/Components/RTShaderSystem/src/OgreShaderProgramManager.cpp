@@ -165,6 +165,12 @@ GpuProgramPtr ProgramManager::createGpuProgram(Program* shaderProgram,
     programWriter->writeSourceCode(sourceCodeStringStream, shaderProgram);
     String source = sourceCodeStringStream.str();
 
+    if (ShaderGenerator::getSingleton().getTargetLinearColours())
+    {
+        shaderProgram->addPreprocessorDefines("USE_LINEAR_COLOURS,TARGET_CONSUMES_LINEAR");
+        shaderProgram->setUseLinearColours(true);
+    }
+
     // Generate program name.
     String programName = generateHash(source, shaderProgram->getPreprocessorDefines());
 
@@ -175,6 +181,10 @@ GpuProgramPtr ProgramManager::createGpuProgram(Program* shaderProgram,
     else if (shaderProgram->getType() == GPT_FRAGMENT_PROGRAM)
     {
         programName += "_FS";
+    }
+    else
+    {
+        OGRE_EXCEPT(Exception::ERR_INVALIDPARAMS, "Unsupported shader type");
     }
 
     // Try to get program by name.
@@ -194,28 +204,18 @@ GpuProgramPtr ProgramManager::createGpuProgram(Program* shaderProgram,
     {
         const String  programFullName = programName + "." + programWriter->getTargetLanguage();
         const String  programFileName = cachePath + programFullName;
-        std::ifstream programFile;
 
-        // Check if program file already exist.
-        programFile.open(programFileName.c_str());
-
-        // Case we have to write the program to a file.
-        if (!programFile)
+        try
         {
-            std::ofstream outFile(programFileName.c_str());
-
-            if (!outFile)
-                return GpuProgramPtr();
-
-            outFile << source;
-            outFile.close();
+            // use the cached program file
+            source = Root::openFileStream(programFileName, "")->getAsString();
         }
-        else
+        catch (const Exception&)
         {
-            // use program file version
-            StringStream buffer;
-            programFile >> buffer.rdbuf();
-            source = buffer.str();
+            // no cached program yet, write it to the cache directory
+            DataStreamPtr outFile = Root::createFileStream(programFileName, "", true);
+            outFile->write(source.c_str(), source.size());
+            outFile->close();
         }
     }
 

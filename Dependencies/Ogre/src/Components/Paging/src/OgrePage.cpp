@@ -37,7 +37,6 @@ THE SOFTWARE.
 #include "OgrePageContentCollectionFactory.h"
 #include "OgrePageContentCollection.h"
 #include "OgreLogManager.h"
-#include "OgreFileSystemLayer.h"
 #include <iomanip>
 
 namespace Ogre
@@ -54,6 +53,7 @@ namespace Ogre
         , mDeferredProcessInProgress(false)
         , mModified(false)
         , mDebugNode(0)
+        , mInUnload(false)
     {
         touch();
     }
@@ -172,6 +172,7 @@ namespace Ogre
         {
             destroyAllContentCollections();
             mDeferredProcessInProgress = true;
+            mInUnload = false;
 
             if(synchronous)
             {
@@ -196,6 +197,7 @@ namespace Ogre
     //---------------------------------------------------------------------
     void Page::unload()
     {
+        mInUnload = true;
         destroyAllContentCollections();
     }
     //---------------------------------------------------------------------
@@ -226,7 +228,7 @@ namespace Ogre
         PageResponse pres = any_cast<PageResponse>(res->getData());
 
         // final loading behaviour
-        if (res->succeeded())
+        if (res->succeeded() && !mInUnload)
         {
             if(!pres.pageData->collectionsToAdd.empty())
                 std::swap(mContentCollections, pres.pageData->collectionsToAdd);
@@ -416,13 +418,7 @@ namespace Ogre
 
         str    << std::setw(8) << std::setfill('0') << std::hex << mID << ".page";
 
-#if OGRE_PLATFORM == OGRE_PLATFORM_APPLE_IOS
-        static FileSystemLayer fs("");
-        // For the iOS we need to prefix the file name with the path to the Caches folder
-        return fs.getWritablePath(str.str());
-#else
         return str.str();
-#endif
     }
 
 

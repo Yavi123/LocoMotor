@@ -57,6 +57,10 @@ if (OGRE_BUILD_SAMPLES)
     list(REMOVE_ITEM SAMPLES_SOURCES ${BLACKLIST_CPP})
   endforeach()
 
+  if (NOT OGRE_BUILD_COMPONENT_TERRAIN)
+    list(REMOVE_ITEM SAMPLES_SOURCES ${PROJECT_SOURCE_DIR}/Samples/EndlessWorld/src/PerlinNoiseTerrainGenerator.cpp)
+  endif ()
+
   add_definitions(${OGRE_VISIBILITY_FLAGS})
   add_library(DefaultSamples ${OGRE_LIB_TYPE} 
               ${CMAKE_CURRENT_SOURCE_DIR}/Common/src/DefaultSamplesPlugin.cpp
@@ -83,7 +87,9 @@ if (OGRE_BUILD_SAMPLES)
   endif()
 
   ## Add browser last
-  add_subdirectory(Browser)
+  if (NOT (WINDOWS_STORE OR WINDOWS_PHONE))
+    add_subdirectory(Browser)
+  endif()
 endif ()
 		
 if (MSVC AND OGRE_BUILD_SAMPLES)
@@ -106,6 +112,8 @@ if (MSVC AND OGRE_BUILD_SAMPLES)
       COMMENT "Building demo installer" VERBATIM
     )
 	# Make sure we build samples first
-	add_dependencies(demo_installer SampleBrowser)
+	if (TARGET SampleBrowser)
+	  add_dependencies(demo_installer SampleBrowser)
+	endif()
   endif()
 endif()

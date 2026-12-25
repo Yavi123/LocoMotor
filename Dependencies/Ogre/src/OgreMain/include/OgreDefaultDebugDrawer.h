@@ -12,6 +12,7 @@ namespace Ogre
 
 class _OgreExport DefaultDebugDrawer : public DebugDrawer
 {
+    SceneNode* mCameraNode;
     ManualObject mLines;
     ManualObject mAxes;
     int mDrawType;
@@ -20,6 +21,8 @@ class _OgreExport DefaultDebugDrawer : public DebugDrawer
     void preFindVisibleObjects(SceneManager* source, SceneManager::IlluminationRenderStage irs, Viewport* v) override;
     void postFindVisibleObjects(SceneManager* source, SceneManager::IlluminationRenderStage irs, Viewport* v) override;
     void beginLines();
+    void beginAxes();
+    void drawAxis2D(const Affine3& pose, const Matrix3& rot, float scale, const ColourValue& col);
 public:
     enum DrawType
     {
@@ -37,6 +40,7 @@ public:
     void drawFrustum(const Frustum* frust) override;
     /// Allows the rendering of a wireframe bounding box.
     void drawWireBox(const AxisAlignedBox& aabb, const ColourValue& colour = ColourValue::White);
+    void drawSphere(const Sphere & sphere) override;
     /// draw coordinate axes
     void drawAxes(const Affine3& pose, float size = 1.0f);
     /// Specifes the size of the axes drawn by drawBone()

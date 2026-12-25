@@ -117,7 +117,11 @@ namespace Ogre {
             @note This is automatically called by the destructor of
             GLContext.
         */
-        virtual void _unregisterContext(GLContext *context) = 0;
+        virtual void _unregisterContext(GLContext *context);
+
+        /** Switch GL context, dealing with involved internal cached states too
+         */
+        virtual void _switchContext(GLContext *context) = 0;
 
         virtual void bindVertexElementToGpu(const VertexElement& elem,
                                             const HardwareVertexBufferSharedPtr& vertexBuffer,
@@ -148,6 +152,10 @@ namespace Ogre {
         void unregisterThread() override;
         void preExtraThreadsStarted() override;
         void postExtraThreadsStarted() override;
+
+        RenderTarget* getActiveRenderTarget() const {return mActiveRenderTarget; }
+
+        virtual void bindRenderTarget(RenderTarget* target) = 0;
 
 #if OGRE_PLATFORM == OGRE_PLATFORM_ANDROID || OGRE_PLATFORM == OGRE_PLATFORM_EMSCRIPTEN
         virtual void resetRenderer(RenderWindow* pRenderWnd) = 0;

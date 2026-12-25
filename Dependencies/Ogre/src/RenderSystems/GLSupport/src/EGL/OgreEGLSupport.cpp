@@ -29,13 +29,9 @@ THE SOFTWARE.
 
 #include "OgreException.h"
 #include "OgreLogManager.h"
-#include "OgreStringConverter.h"
-#include "OgreRoot.h"
 
-#include "OgreRenderSystem.h"
 
 #include "OgreEGLSupport.h"
-#include "OgreEGLWindow.h"
 #if OGRE_PLATFORM != OGRE_PLATFORM_EMSCRIPTEN
 #include "OgreEGLRenderTexture.h"
 #endif
@@ -58,12 +54,16 @@ namespace Ogre {
 
     EGLDisplay EGLSupport::getGLDisplay(void)
     {
-#if defined(EGL_VERSION_1_5) && OGRE_PLATFORM != OGRE_PLATFORM_ANDROID && OGRE_PLATFORM != OGRE_PLATFORM_EMSCRIPTEN
+#if OGRE_PLATFORM != OGRE_PLATFORM_ANDROID && OGRE_PLATFORM != OGRE_PLATFORM_EMSCRIPTEN && \
+    defined(EGL_EXT_platform_base) && defined(EGL_EXT_platform_device) && \
+    defined(EGL_EXT_device_enumeration) && defined(EGL_EXT_device_query)
         static auto eglQueryDevicesEXT = (PFNEGLQUERYDEVICESEXTPROC)eglGetProcAddress("eglQueryDevicesEXT");
         static auto eglQueryDeviceStringEXT =
             (PFNEGLQUERYDEVICESTRINGEXTPROC)eglGetProcAddress("eglQueryDeviceStringEXT");
+        static auto eglGetPlatformDisplay_ =
+            (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
 
-        if(eglQueryDevicesEXT && mNativeDisplay == EGL_DEFAULT_DISPLAY)
+        if (eglQueryDevicesEXT && eglGetPlatformDisplay_ && mNativeDisplay == EGL_DEFAULT_DISPLAY)
         {
             int numDevices;
             eglQueryDevicesEXT(0, NULL, &numDevices);
@@ -71,10 +71,9 @@ namespace Ogre {
             std::vector<EGLDeviceEXT> devices(numDevices);
             eglQueryDevicesEXT(numDevices, devices.data(), &numDevices);
 
-            EGLAttrib attribs[] = {EGL_NONE};
             for(auto dev : devices)
             {
-                EGLDisplay display = eglGetPlatformDisplay(EGL_PLATFORM_DEVICE_EXT, dev, attribs);
+                EGLDisplay display = eglGetPlatformDisplay_(EGL_PLATFORM_DEVICE_EXT, dev, nullptr);
                 EGL_CHECK_ERROR
 
                 if(display != EGL_NO_DISPLAY && !mGLDisplay)
@@ -115,8 +114,6 @@ namespace Ogre {
 
         if (eglChooseConfig(mGLDisplay, attribList, NULL, 0, nElements) == EGL_FALSE)
         {
-            OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, "Failed to choose config");
-
             *nElements = 0;
             return 0;
         }
@@ -124,8 +121,6 @@ namespace Ogre {
         configs = (EGLConfig*) malloc(*nElements * sizeof(EGLConfig));
         if (eglChooseConfig(mGLDisplay, attribList, configs, *nElements, nElements) == EGL_FALSE)
         {
-            OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, "Failed to choose config");
-
             *nElements = 0;
             free(configs);
             return 0;
@@ -140,8 +135,6 @@ namespace Ogre {
 
         if (eglGetConfigs(mGLDisplay, NULL, 0, nElements) == EGL_FALSE)
         {
-            OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, "Failed to choose config");
-
             *nElements = 0;
             return 0;
         }
@@ -149,8 +142,6 @@ namespace Ogre {
         configs = (EGLConfig*) malloc(*nElements * sizeof(EGLConfig));
         if (eglGetConfigs(mGLDisplay, configs, *nElements, nElements) == EGL_FALSE)
         {
-            OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, "Failed to choose config");
-
             *nElements = 0;
             free(configs);
             return 0;
@@ -175,21 +166,34 @@ namespace Ogre {
 
     ::EGLConfig EGLSupport::getGLConfigFromContext(::EGLContext context)
     {
-        ::EGLConfig glConfig;
-        EGLint id = 0;
-        ::EGLConfig *configs;
-        EGLint numConfigs;
+        return getGLConfigFromContext(mGLDisplay, context);
+    }
 
-        if (eglQueryContext(mGLDisplay, context, EGL_CONFIG_ID, &id) == EGL_FALSE)
-        {
+    ::EGLConfig EGLSupport::getGLConfigFromContext(::EGLDisplay display, ::EGLContext context)
+    {
+        EGLint id = 0;
+        if (eglQueryContext(display, context, EGL_CONFIG_ID, &id) == EGL_FALSE || id == 0)
             OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, "Fail to get config from context");
-            return 0;
-        }
         EGL_CHECK_ERROR
-        configs = getConfigs(&numConfigs);
-        glConfig = configs[id];
-        free(configs);
-        return glConfig;
+
+        EGLint numConfigs = 0;
+        if (eglGetConfigs(display, nullptr, 0, &numConfigs) == EGL_FALSE || numConfigs == 0)
+            OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, "Fail to get configs");
+
+        std::vector<::EGLConfig> configs(numConfigs);
+        if (eglGetConfigs(display, configs.data(), numConfigs, &numConfigs) == EGL_FALSE)
+            OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, "Fail to get configs");
+
+        // EGL_CONFIG_ID is an opaque identifier, not an index into eglGetConfigs()
+        for (EGLint i = 0; i < numConfigs; ++i)
+        {
+            EGLint configId = 0;
+            if (eglGetConfigAttrib(display, configs[i], EGL_CONFIG_ID, &configId) && configId == id)
+                return configs[i];
+        }
+
+        OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, "Fail to find the config of the context");
+        return 0;
     }
 
     //------------------------------------------------------------------------
@@ -259,11 +263,6 @@ namespace Ogre {
 
         if (!nConfigs)
         {
-            glConfigs = getConfigs(&nConfigs);
-        }
-
-        if (!nConfigs)
-        {
             return 0;
         }
 
@@ -320,6 +319,7 @@ namespace Ogre {
         {
             OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, "eglBindAPI failed");
         }
+        EGL_CHECK_ERROR
 
         if(mContextProfile != CONTEXT_ES) {
             contextAttrs[1] = 4;
@@ -349,7 +349,7 @@ namespace Ogre {
         while(!context && (contextAttrs[1] >= 1))
         {
             context = eglCreateContext(eglDisplay, glconfig, shareList, contextAttrs);
-            EGL_CHECK_ERROR
+            eglGetError(); // errors from eglCreateContext are not fatal
             contextAttrs[1] -= contextAttrs[3] == 0; // only decrement if minor == 0
 
             if(hasEGL15)
@@ -376,17 +376,22 @@ namespace Ogre {
 
     void EGLSupport::stop()
     {
-        eglTerminate(mGLDisplay);
-        EGL_CHECK_ERROR
+        // The display is shared by every render system in the process and EGL
+        // does not reference count it, so it must outlive this subsystem.
+        // Terminate it in the platform destructor instead, like GLX does.
     }
 
     void EGLSupport::initialiseExtensions() {
         assert (mGLDisplay);
 
         const char* propStr = eglQueryString(mGLDisplay, EGL_VENDOR);
+        if (!propStr)
+            OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, "eglQueryString(EGL_VENDOR) failed");
         LogManager::getSingleton().stream() << "EGL_VENDOR = " << propStr;
 
         propStr = eglQueryString(mGLDisplay, EGL_VERSION);
+        if (!propStr)
+            OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, "eglQueryString(EGL_VERSION) failed");
         LogManager::getSingleton().stream() << "EGL_VERSION = " << propStr;
 
         hasEGL15 = String(propStr).find("1.5") != String::npos;
@@ -400,7 +405,8 @@ namespace Ogre {
 
         // display extension
         propStr = eglQueryString(mGLDisplay, EGL_EXTENSIONS);
-        ext << propStr;
+        if(propStr)
+            ext << propStr;
 
         LogManager::getSingleton().stream() << "EGL_EXTENSIONS = " << ext.str();
 
@@ -414,6 +420,18 @@ namespace Ogre {
     void EGLSupport::setGLDisplay( EGLDisplay val )
     {
         mGLDisplay = val;
+    }
+
+    void EGLSupport::releaseGLDisplay()
+    {
+        // A display obtained from the default native display is process-wide and
+        // shared by every render system plugin. EGL does not reference count it,
+        // so terminating it here would pull it from under the others.
+        if (mGLDisplay != EGL_NO_DISPLAY && mNativeDisplay != EGL_DEFAULT_DISPLAY)
+        {
+            eglTerminate(mGLDisplay);
+        }
+        mGLDisplay = EGL_NO_DISPLAY;
     }
 
     GLPBuffer* EGLSupport::createPBuffer( PixelComponentType format, size_t width, size_t height )

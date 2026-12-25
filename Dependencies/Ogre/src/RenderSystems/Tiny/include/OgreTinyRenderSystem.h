@@ -8,6 +8,7 @@
 
 #include "OgreRenderWindow.h"
 #include "OgreRenderSystem.h"
+#include "OgreImage.h"
 
 namespace Ogre {
     /** \addtogroup RenderSystems RenderSystems
@@ -99,8 +100,6 @@ namespace Ogre {
         const String& getName(void) const override;
 
         RenderSystemCapabilities* createRenderSystemCapabilities() const override;
-
-        void initialiseFromRenderSystemCapabilities(RenderSystemCapabilities* caps, RenderTarget* primary) override;
 
         void shutdown(void) override;
 

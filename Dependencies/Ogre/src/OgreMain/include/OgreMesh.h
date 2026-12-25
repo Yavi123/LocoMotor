@@ -51,7 +51,32 @@ namespace Ogre {
     *  @{
     */
 
-    struct MeshLodUsage;
+    /** A way of recording the way each LODs is recorded this Mesh. */
+    struct MeshLodUsage
+    {
+        /** User-supplied values used to determine on which distance the lod is applies.
+
+            This is required in case the LOD strategy changes.
+        */
+        Real userValue;
+
+        /** Value used by to determine when this LOD applies.
+
+            May be interpreted differently by different strategies.
+            Transformed from user-supplied values with LodStrategy::transformUserValue.
+        */
+        Real value;
+
+        /// Only relevant if mIsLodManual is true, the name of the alternative mesh to use.
+        String manualName;
+        /// Hard link to mesh to avoid looking up each time.
+        mutable MeshPtr manualMesh;
+        /// Edge list for this LOD level (may be derived from manual mesh).
+        mutable EdgeData* edgeData;
+
+        MeshLodUsage() : userValue(0.0), value(0.0), edgeData(0) {}
+    };
+
     class LodStrategy;
 
     /** Resource holding data about 3D mesh.
@@ -158,16 +183,12 @@ namespace Ogre {
             IndexMap& blendIndexToBoneIndexMap,
             VertexData* targetVertexData);
 #if !OGRE_NO_MESHLOD
-        const LodStrategy *mLodStrategy;
         bool mHasManualLodLevel;
-        ushort mNumLods;
-        MeshLodUsageList mMeshLodUsageList;
 #else
-        const LodStrategy *mLodStrategy;
         const bool mHasManualLodLevel;
-        const ushort mNumLods;
-        MeshLodUsageList mMeshLodUsageList;
 #endif
+        const LodStrategy *mLodStrategy;
+        MeshLodUsageList mMeshLodUsageList;
         HardwareBufferManagerBase* mBufferManager;
         HardwareBufferUsage mVertexBufferUsage;
         HardwareBufferUsage mIndexBufferUsage;
@@ -180,7 +201,6 @@ namespace Ogre {
         bool mAutoBuildEdgeLists;
 
         /// Storage of morph animations, lookup by name
-        typedef std::map<String, Animation*> AnimationList;
         AnimationList mAnimationsList;
         /// The vertex animation type associated with the shared vertex data
         mutable VertexAnimationType mSharedVertexDataAnimationType;
@@ -497,7 +517,7 @@ namespace Ogre {
 
             This number includes the original model.
         */
-        ushort getNumLodLevels(void) const { return mNumLods; }
+        ushort getNumLodLevels(void) const { return static_cast<ushort>(mMeshLodUsageList.size()); }
         /** Gets details of the numbered level of detail entry. */
         const MeshLodUsage& getLodLevel(ushort index) const;
 
@@ -643,7 +663,7 @@ namespace Ogre {
         */
         void mergeAdjacentTexcoords( unsigned short finalTexCoordSet, unsigned short texCoordSetToDestroy );
 
-        /** This method builds a set of tangent vectors for a given mesh into a 3D texture coordinate buffer.
+        /** This method builds a set of tangent vectors for a given mesh.
 
             Tangent vectors are vectors representing the local 'X' axis for a given vertex based
             on the orientation of the 2D texture on the geometry. They are built from a combination
@@ -851,18 +871,8 @@ namespace Ogre {
         /// Returns whether animation on shared vertex data includes normals.
         bool getSharedVertexDataAnimationIncludesNormals() const { return mSharedVertexDataAnimationIncludesNormals; }
 
-        /** Creates a new Animation object for vertex animating this mesh. 
-        @param name
-            The name of this animation.
-        @param length
-            The length of the animation in seconds.
-        */
         Animation* createAnimation(const String& name, Real length) override;
 
-        /** Returns the named vertex Animation object. 
-        @param name
-            The name of the animation.
-        */
         Animation* getAnimation(const String& name) const override;
 
         /** Internal access to the named vertex Animation object - returns null 
@@ -872,17 +882,9 @@ namespace Ogre {
         */
         virtual Animation* _getAnimationImpl(const String& name) const;
 
-        /** Returns whether this mesh contains the named vertex animation. */
         bool hasAnimation(const String& name) const override;
-
-        /** Removes vertex Animation from this mesh. */
         void removeAnimation(const String& name) override;
-
-        /** Gets the number of morph animations in this mesh. */
         unsigned short getNumAnimations(void) const override;
-
-        /** Gets a single morph animation by index. 
-        */
         Animation* getAnimation(unsigned short index) const override;
 
         /** Removes all morph Animations from this mesh. */
@@ -918,6 +920,10 @@ namespace Ogre {
         Pose* getPose(size_t index) const { return mPoseList.at(index); }
         /** Retrieve an existing Pose by name.*/
         Pose* getPose(const String& name) const;
+        /** Retrieve an existing Pose's index by name.*/
+        size_t getPoseIndex(const String& name) const;
+        /** Retrieve an existing Pose's index.*/
+        size_t getPoseIndex(const Pose* pose) const;
         /** Destroy a pose by index.
         @note
             This will invalidate any animation tracks referring to this pose or those after it.
@@ -956,33 +962,6 @@ namespace Ogre {
         UserObjectBindings& getUserObjectBindings() { return mUserObjectBindings; }
         /// @overload
         const UserObjectBindings& getUserObjectBindings() const { return mUserObjectBindings; }
-    };
-
-    /** A way of recording the way each LODs is recorded this Mesh. */
-    struct MeshLodUsage
-    {
-        /** User-supplied values used to determine on which distance the lod is applies.
-
-            This is required in case the LOD strategy changes.
-        */
-        Real userValue;
-
-        /** Value used by to determine when this LOD applies.
-
-            May be interpreted differently by different strategies.
-            Transformed from user-supplied values with LodStrategy::transformUserValue.
-        */
-        Real value;
-        
-
-        /// Only relevant if mIsLodManual is true, the name of the alternative mesh to use.
-        String manualName;
-        /// Hard link to mesh to avoid looking up each time.
-        mutable MeshPtr manualMesh;
-        /// Edge list for this LOD level (may be derived from manual mesh).
-        mutable EdgeData* edgeData;
-
-        MeshLodUsage() : userValue(0.0), value(0.0), edgeData(0) {}
     };
 
     /** @} */

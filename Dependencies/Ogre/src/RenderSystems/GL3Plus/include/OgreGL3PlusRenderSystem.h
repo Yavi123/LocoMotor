@@ -64,9 +64,6 @@ namespace Ogre {
         FilterOptions mMinFilter;
         FilterOptions mMipFilter;
 
-        /// Holds texture type settings for every stage
-        GLenum mTextureTypes[OGRE_MAX_TEXTURE_LAYERS];
-
         GLint mLargestSupportedAnisotropy;
 
         /// Store last depth write state
@@ -128,7 +125,7 @@ namespace Ogre {
 
         RenderSystemCapabilities* createRenderSystemCapabilities() const override;
 
-        void initialiseFromRenderSystemCapabilities(RenderSystemCapabilities* caps, RenderTarget* primary) override;
+        void initialiseFromRenderSystemCapabilities(RenderSystemCapabilities* caps, RenderTarget* = NULL) override;
 
         void shutdown(void) override;
 
@@ -141,9 +138,6 @@ namespace Ogre {
 
         /// @copydoc RenderSystem::createMultiRenderTarget
         MultiRenderTarget * createMultiRenderTarget(const String & name) override;
-
-
-        void destroyRenderWindow(const String& name) override;
 
         // -----------------------------
         // Low-level overridden members
@@ -209,15 +203,15 @@ namespace Ogre {
             GL3PlusContext.
         */
         void _unregisterContext(GL3PlusContext *context) override;
-        /** Switch GL context, dealing with involved internal cached states too
-         */
-        void _switchContext(GL3PlusContext *context);
+        void _switchContext(GL3PlusContext *context) override;
         void _oneTimeContextInitialization() override;
         void initialiseContext(RenderWindow* primary);
         /**
          * Set current render target to target, enabling its GL context if needed
          */
         void _setRenderTarget(RenderTarget *target) override;
+
+        void bindRenderTarget(RenderTarget* target) override;
 
         static GLint convertCompareFunction(CompareFunction func);
         static GLint convertStencilOp(StencilOperation op, bool invert = false);

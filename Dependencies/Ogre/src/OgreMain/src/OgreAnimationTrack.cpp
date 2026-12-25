@@ -121,7 +121,7 @@ namespace Ogre {
         }
         else
         {
-            return (timePos - t1) / (t2 - t1);
+            return Math::inverseLerp(t1, t2, timePos);
         }
     }
     //---------------------------------------------------------------------
@@ -192,12 +192,12 @@ namespace Ogre {
         // Pre-allocate memory
         mKeyFrameIndexMap.resize(keyFrameTimes.size());
 
-        size_t i = 0, j = 0;
+        int i = 0, j = 0;
 
-        while (j < keyFrameTimes.size())
+        while (j < int(keyFrameTimes.size()))
         {
             mKeyFrameIndexMap[j] = static_cast<ushort>(i);
-            while (i < (mKeyFrames.size() - 1) && mKeyFrames[i]->getTime() <= keyFrameTimes[j])
+            while (i < (int(mKeyFrames.size()) - 1) && mKeyFrames[i]->getTime() <= keyFrameTimes[j])
             {
                 ++i;
             }
@@ -301,7 +301,7 @@ namespace Ogre {
         {
         default:
         case AnimableValue::INT:
-            return any_cast<int>(v) * s;
+            return static_cast<int>(any_cast<int>(v) * s);
         case AnimableValue::REAL:
             return any_cast<Real>(v) * s;
         case AnimableValue::VECTOR2:
@@ -422,11 +422,11 @@ namespace Ogre {
 
                 // Translation
                 base = k1->getTranslate();
-                kret->setTranslate( base + ((k2->getTranslate() - base) * t) );
+                kret->setTranslate(Math::lerp(base, k2->getTranslate(), t));
 
                 // Scale
                 base = k1->getScale();
-                kret->setScale( base + ((k2->getScale() - base) * t) );
+                kret->setScale(Math::lerp(base, k2->getScale(), t));
                 break;
 
             case Animation::IM_SPLINE:
@@ -504,9 +504,9 @@ namespace Ogre {
         if (scale != Vector3::UNIT_SCALE)
         {
             if (scl != 1.0f)
-                scale = Vector3::UNIT_SCALE + (scale - Vector3::UNIT_SCALE) * scl;
+                scale = Math::lerp(Vector3::UNIT_SCALE, scale, scl);
             else if (weight != 1.0f)
-                scale = Vector3::UNIT_SCALE + (scale - Vector3::UNIT_SCALE) * weight;
+                scale = Math::lerp(Vector3::UNIT_SCALE, scale, weight);
         }
         node->scale(scale);
 
@@ -741,8 +741,7 @@ namespace Ogre {
                     }
                 }
                 // Interpolate influence
-                Real influence = startInfluence + t*(endInfluence - startInfluence);
-                
+                Real influence = Math::lerp(startInfluence, endInfluence, t);
                 vkfOut->addPoseReference(p1.poseIndex, influence);
                 
                 
@@ -875,7 +874,7 @@ namespace Ogre {
                     }
                 }
                 // Interpolate influence
-                float influence = startInfluence + t*(endInfluence - startInfluence);
+                float influence = Math::lerp(startInfluence, endInfluence, t);
                 // Scale by animation weight
                 influence = weight * influence;
                 // Get pose

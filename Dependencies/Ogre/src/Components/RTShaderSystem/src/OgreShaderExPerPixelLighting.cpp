@@ -239,11 +239,7 @@ bool PerPixelLighting::addFunctionInvocations(ProgramSet* programSet)
 
     mShadowFactor = psMain->getLocalParameter("lShadowFactor");
 
-    // Add per light functions.
-    for (int i = 0; i < mLightCount; i++)
-    {
-        addIlluminationInvocation(i, stage);
-    }
+    addIlluminationInvocation(stage, psMain->getLocalParameter("lights"));
 
     // Assign back temporary variables
     stage.assign(mOutDiffuse, mInDiffuse);
@@ -256,7 +252,10 @@ void PerPixelLighting::addVSInvocation(const FunctionStageRef& stage)
 {
     // Transform normal in view space.
     if(mLightCount && mVSInNormal)
+    {
         stage.callBuiltin("mul", mWorldViewITMatrix, mVSInNormal, mVSOutNormal);
+        stage.callBuiltin("normalize", mVSOutNormal, mVSOutNormal);
+    }
 
     // Transform view space position if need to.
     if (mVSOutViewPos)
@@ -303,24 +302,21 @@ const String& PerPixelLightingFactory::getType() const
 }
 
 //-----------------------------------------------------------------------
-SubRenderState* PerPixelLightingFactory::createInstance(ScriptCompiler* compiler, 
-                                                        PropertyAbstractNode* prop, Pass* pass, SGScriptTranslator* translator)
+SubRenderState* PerPixelLightingFactory::createInstance(const ScriptProperty& prop, Pass* pass, SGScriptTranslator* translator)
 {
-    if (prop->name != "lighting_stage" || prop->values.empty())
+    if (prop.name != "lighting_stage" || prop.values.empty())
         return NULL;
 
-    auto it = prop->values.begin();
-    if((*it++)->getString() != "per_pixel")
+    if(prop.values[0] != "per_pixel")
         return NULL;
 
     auto ret = createOrRetrieveInstance(translator);
 
     // process the flags
-    while(it != prop->values.end())
+    for(auto it = prop.values.begin() + 1; it != prop.values.end(); it++)
     {
-        const String& val = (*it++)->getString();
-        if (!ret->setParameter(val, "true"))
-            compiler->addError(ScriptCompiler::CE_INVALIDPARAMETERS, prop->file, prop->line, val);
+        if (!ret->setParameter(*it, "true"))
+            translator->emitError(*it);
     }
 
     return ret;

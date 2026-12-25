@@ -4,7 +4,6 @@ set(CROSS)
 
 set(CMAKE_BUILD_TYPE Debug)
 set(BUILD_DEPS FALSE)
-set(SWIG_EXECUTABLE /usr/bin/swig4.0)
 
 set(RENDERSYSTEMS
     -DOGRE_BUILD_PLUGIN_GLSLANG=TRUE # only builds on Linux, this is the Linux specific config
@@ -56,17 +55,11 @@ if(DEFINED ENV{APPVEYOR})
         -DCMAKE_GENERATOR_PLATFORM=x64
         -DCMAKE_GENERATOR_TOOLSET=v142
         -DOGRE_BUILD_DEPENDENCIES=TRUE
-        "-DPYTHON_EXECUTABLE=C:\\Python310-x64\\python.exe"
-        "-DPYTHON_LIBRARY=C:\\Python310-x64\\libs\\python310.lib"
         -DOGRE_DEPENDENCIES_DIR=${CMAKE_CURRENT_SOURCE_DIR}/ogredeps)
 
-    set(GENERATOR -G "Visual Studio 16 2019")
-    set(OTHER ${OTHER}
-        -DCMAKE_PREFIX_PATH="C:\\Qt\\6.2\\msvc2019_64"
-        -DQt6_DIR="C:\\Qt\\6.2\\msvc2019_64\\lib\\cmake\\Qt6")
+    set(GENERATOR -G "Visual Studio 17 2022")
 
     set(BUILD_DEPS TRUE)
-    set(SWIG_EXECUTABLE "C:\\Python310-x64\\Scripts\\swig.exe")
 endif()
 
 if(DEFINED ENV{ANDROID})
@@ -84,6 +77,7 @@ if(DEFINED ENV{ANDROID})
 
     set(OTHER
         ${CROSS}
+        -DOGRE_BUILD_FUZZERS=TRUE # need clang for this
         -DCMAKE_CXX_FLAGS="-Werror"
         -DOGRE_BUILD_ANDROID_JNI_SAMPLE=TRUE
         -DOGRE_DEPENDENCIES_DIR=${CMAKE_CURRENT_SOURCE_DIR}/ogredeps)
@@ -103,6 +97,18 @@ if(DEFINED ENV{ANDROID})
     endif()
 endif()
 
+if(DEFINED ENV{WASM})
+    set(CMAKE_BUILD_TYPE Release)
+    set(RENDERSYSTEMS
+        -DOGRE_BUILD_RENDERSYSTEM_GLES2=TRUE)
+
+    set(OTHER
+        -DCMAKE_TOOLCHAIN_FILE=$ENV{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake
+        -DSWIG_EXECUTABLE=none
+        -DOGRE_DEPENDENCIES_DIR=${CMAKE_CURRENT_SOURCE_DIR}/ogredeps)
+    set(BUILD_DEPS TRUE)
+endif()
+
 file(MAKE_DIRECTORY build)
 execute_process(COMMAND ${CMAKE_COMMAND}
     -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
@@ -110,7 +116,6 @@ execute_process(COMMAND ${CMAKE_COMMAND}
     -DOGRE_RESOURCEMANAGER_STRICT=2
     -DOGRE_NODELESS_POSITIONING=OFF
     -DOGRE_BUILD_DEPENDENCIES=${BUILD_DEPS}
-    -DSWIG_EXECUTABLE=${SWIG_EXECUTABLE}
     ${RENDERSYSTEMS}
     ${OTHER}
     ${GENERATOR}

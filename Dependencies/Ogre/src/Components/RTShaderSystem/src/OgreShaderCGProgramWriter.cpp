@@ -42,6 +42,8 @@ CGProgramWriter::CGProgramWriter()
     {
         mGpuConstTypeMap[GCT_SAMPLER2DARRAY] = "Sampler2DArray";
         mGpuConstTypeMap[GCT_SAMPLER2DSHADOW] = "Sampler2DShadow";
+        mGpuConstTypeMap[GCT_SAMPLER2DARRAYSHADOW] = "Sampler2DArrayShadow";
+        mGpuConstTypeMap[GCT_SAMPLERCUBESHADOW] = "SamplerCubeShadow";
     }
 }
 
@@ -81,6 +83,31 @@ void CGProgramWriter::initializeStringMaps()
     mGpuConstTypeMap[GCT_UINT4] = "uint4";
 
     mParamSemanticMap[Parameter::SPS_FRONT_FACING] = "VFACE";
+    mParamSemanticMap[Parameter::SPS_LAYER] = "SV_RenderTargetArrayIndex";
+}
+
+void CGProgramWriter::writeSharedParams(std::ostream& os, const String& name, int registerIdx, const GpuSharedParametersPtr& params)
+{
+    // In HLSL/D3D11 constant buffers are bound to register(bN).
+    // Only SM4+ (ps_4_0 and up) understands cbuffer/register(b#).
+    bool useRegister = GpuProgramManager::getSingleton().isSyntaxSupported("ps_4_0");
+
+    os << "cbuffer " << name;
+    if (useRegister)
+        os << " : register(b" << registerIdx << ")";
+    os << " {\n";
+
+    for (const auto& e : params->getConstantDefinitionsSorted())
+    {
+        const GpuConstantDefinition& def = e.second;
+
+        os << "\t" << mGpuConstTypeMap[def.constType] << " " << e.first;
+        if (def.arraySize > 1)
+            os << "[" << def.arraySize << "]";
+        os << ";\n";
+    }
+
+    os << "};\n";
 }
 
 //-----------------------------------------------------------------------
@@ -90,13 +117,10 @@ void CGProgramWriter::writeSourceCode(std::ostream& os, Program* program)
     writeProgramTitle(os, program);
     os << std::endl;
 
-    // Generate dependencies.
-    writeProgramDependencies(os, program);
-    os << std::endl;
-
     // Generate global variable code.
-    writeUniformParametersTitle(os, program);
-    os << std::endl;
+    int sharedRegister = 1;
+    for (const auto& shared : program->getSharedParameters())
+        writeSharedParams(os, shared->getName(), sharedRegister++, shared);
 
     for (const auto& p : program->getParameters())
     {
@@ -105,6 +129,9 @@ void CGProgramWriter::writeSourceCode(std::ostream& os, Program* program)
     }
     os << std::endl;
 
+    // Generate dependencies.
+    writeProgramDependencies(os, program);
+    os << std::endl;
 
     Function* curFunction = program->getMain();
 

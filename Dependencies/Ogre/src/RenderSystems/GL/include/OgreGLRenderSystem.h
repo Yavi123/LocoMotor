@@ -47,10 +47,6 @@ namespace Ogre {
     *  @{
     */
 
-    namespace GLSL {
-        class GLSLProgramFactory;
-    }
-
     /**
       Implementation of GL as a rendering system.
      */
@@ -101,7 +97,7 @@ namespace Ogre {
 
         HardwareBufferManager* mHardwareBufferManager;
         GLGpuProgramManager* mGpuProgramManager;
-        GLSL::GLSLProgramFactory* mGLSLProgramFactory;
+        GpuProgramFactory* mGLSLProgramFactory;
 
         unsigned short mCurrentLights;
 
@@ -173,9 +169,6 @@ namespace Ogre {
         DepthBuffer* _createDepthBufferFor( RenderTarget *renderTarget ) override;
 
         MultiRenderTarget * createMultiRenderTarget(const String & name) override;
-        
-
-        void destroyRenderWindow(const String& name) override;
 
         void setNormaliseNormals(bool normalise) override;
 
@@ -255,21 +248,13 @@ namespace Ogre {
         // GLRenderSystem specific members
         // ----------------------------------
         void _oneTimeContextInitialization() override;
-        /** Switch GL context, dealing with involved internal cached states too
-        */
-        void _switchContext(GLContext *context);
+        void _switchContext(GLContext *context) override;
         /**
          * Set current render target to target, enabling its GL context if needed
          */
         void _setRenderTarget(RenderTarget *target) override;
-        /** Unregister a render target->context mapping. If the context of target 
-            is the current context, change the context to the main context so it
-            can be destroyed safely. 
-            
-            @note This is automatically called by the destructor of 
-            GLContext.
-         */
-        void _unregisterContext(GLContext *context) override;
+
+        void bindRenderTarget(RenderTarget* target) override;
 
         GLStateCacheManager * _getStateCacheManager() { return mStateCacheManager; }
         

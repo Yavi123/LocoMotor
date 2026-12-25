@@ -94,7 +94,7 @@ class _OgreSampleClassExport Sample_DualQuaternion : public SdkSample
         bbs->createBillboard(pos)->setColour(l->getDiffuseColour());
 
         // Create a floor mesh resource.
-        MeshManager::getSingleton().createPlane("floor", ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME,
+        MeshManager::getSingleton().createPlane("floor", RGN_DEFAULT,
                                                 Plane(Vector3::UNIT_Y, -1), 250, 250, 25, 25, true, 1, 15, 15, Vector3::UNIT_Z);
 
         // Add a floor to our scene using the floor mesh we created.
@@ -118,7 +118,6 @@ class _OgreSampleClassExport Sample_DualQuaternion : public SdkSample
 
         // Create and attach a spine entity with standard skinning.
         ent = mSceneMgr->createEntity("Spine", "spine.mesh");
-        ent->setMaterialName("spine");
         ent->getSkeleton()->getBone("Bone02")->setManuallyControlled(true);
         sn->attachObject(ent);
         sn->scale(Vector3(0.2,0.2,0.2));
@@ -129,7 +128,8 @@ class _OgreSampleClassExport Sample_DualQuaternion : public SdkSample
         // Create and attach a spine entity with dual
         // quaternion skinning.
         entDQ = mSceneMgr->createEntity("SpineDQ", "spine.mesh");
-        entDQ->setMaterialName("spineDualQuat");
+        MaterialPtr dqMat = ent->getSubEntity(0)->getMaterial()->clone("spineDualQuat");
+        entDQ->getSubEntity(0)->setMaterial(dqMat); // make sure we don't share the material
         entDQ->getSkeleton()->getBone("Bone02")->setManuallyControlled(true);
         sn->attachObject(entDQ);
         sn->scale(Vector3(0.2,0.2,0.2));
@@ -151,7 +151,6 @@ class _OgreSampleClassExport Sample_DualQuaternion : public SdkSample
         String value = "Software";
 
         // Change the value if hardware skinning is enabled.
-        MaterialPtr dqMat = ent->getSubEntity(0)->getMaterial();
         if(dqMat)
         {
             Technique* bestTechnique = dqMat->getBestTechnique();
@@ -171,7 +170,7 @@ class _OgreSampleClassExport Sample_DualQuaternion : public SdkSample
 
     void cleanupContent() override
     {
-        MeshManager::getSingleton().remove("floor", ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
+        MeshManager::getSingleton().remove("floor", RGN_DEFAULT);
 
 #if defined(INCLUDE_RTSHADER_SYSTEM) && defined(RTSHADER_SYSTEM_BUILD_EXT_SHADERS)
         Ogre::RTShader::RenderState* renderState = mShaderGenerator->getRenderState(MSN_SHADERGEN);

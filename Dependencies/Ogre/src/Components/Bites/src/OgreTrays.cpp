@@ -6,6 +6,7 @@
  */
 
 #include "OgreTrays.h"
+#include <sstream>
 
 namespace OgreBites
 {
@@ -450,7 +451,7 @@ void SelectMenu::setItems(const Ogre::StringVector &items)
     }
     mItemElements.clear();
 
-    mItemsShown = Ogre::Math::Clamp<size_t>(mMaxItemsShown, 1, mItems.size());
+    mItemsShown = std::min(std::max<size_t>(mMaxItemsShown, 1), mItems.size());
 
     for (unsigned int i = 0; i < mItemsShown; i++)   // create all the item elements
     {
@@ -781,7 +782,7 @@ Separator::Separator(const Ogre::String &name, Ogre::Real width)
     }
 }
 
-Slider::Slider(const Ogre::String &name, const Ogre::DisplayString &caption, Ogre::Real width, Ogre::Real trackWidth, Ogre::Real valueBoxWidth, Ogre::Real minValue, Ogre::Real maxValue, unsigned int snaps)
+Slider::Slider(const Ogre::String &name, const Ogre::DisplayString &caption, Ogre::Real width, Ogre::Real trackWidth, Ogre::Real valueBoxWidth, float minValue, float maxValue, unsigned int snaps)
     : mDragOffset(0.0f)
     , mValue(0.0f)
     , mMinValue(0.0f)
@@ -826,7 +827,7 @@ Slider::Slider(const Ogre::String &name, const Ogre::DisplayString &caption, Ogr
     setRange(minValue, maxValue, snaps, false);
 }
 
-void Slider::setRange(Ogre::Real minValue, Ogre::Real maxValue, unsigned int snaps, bool notifyListener)
+void Slider::setRange(float minValue, float maxValue, unsigned int snaps, bool notifyListener)
 {
     mMinValue = minValue;
     mMaxValue = maxValue;
@@ -847,17 +848,17 @@ void Slider::setRange(Ogre::Real minValue, Ogre::Real maxValue, unsigned int sna
     }
 }
 
-void Slider::setValue(Ogre::Real value, bool notifyListener)
+void Slider::setValue(float value, bool notifyListener)
 {
     if (mInterval == 0) return;
 
-    mValue = Ogre::Math::Clamp<Ogre::Real>(value, mMinValue, mMaxValue);
+    mValue = Ogre::Math::Clamp(value, mMinValue, mMaxValue);
 
     setValueCaption(Ogre::StringConverter::toString(mValue));
 
     if (mListener && notifyListener) mListener->sliderMoved(this);
 
-    if (!mDragging) mHandle->setLeft((int)((mValue - mMinValue) / (mMaxValue - mMinValue) *
+    if (!mDragging) mHandle->setLeft((int)(Ogre::Math::inverseLerp(mMinValue, mMaxValue, mValue) *
                                            (mTrack->getWidth() - mHandle->getWidth())));
 }
 
@@ -895,7 +896,7 @@ void Slider::_cursorReleased(const Ogre::Vector2 &cursorPos)
     if (mDragging)
     {
         mDragging = false;
-        mHandle->setLeft((int)((mValue - mMinValue) / (mMaxValue - mMinValue) *
+        mHandle->setLeft((int)(Ogre::Math::inverseLerp(mMinValue, mMaxValue, mValue) *
                                (mTrack->getWidth() - mHandle->getWidth())));
     }
 }

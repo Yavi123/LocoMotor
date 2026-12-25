@@ -30,6 +30,7 @@ THE SOFTWARE.
 #include "OgreShaderPrerequisites.h"
 #ifdef RTSHADER_SYSTEM_BUILD_EXT_SHADERS
 #include "OgreShaderSubRenderState.h"
+#include "OgreTextureUnitState.h"
 
 #define TAS_MAX_TEXTURES 4
 namespace Ogre {
@@ -245,16 +246,6 @@ public:
     */
     const String& getType() const override;
 
-    /** 
-    @see SubRenderStateFactory::createInstance.
-    */
-    SubRenderState* createInstance(ScriptCompiler* compiler, PropertyAbstractNode* prop, Pass* pass, SGScriptTranslator* translator) override;
-
-    /** 
-    @see SubRenderStateFactory::writeInstance.
-    */
-    void writeInstance(MaterialSerializer* ser, SubRenderState* subRenderState, Pass* srcPass, Pass* dstPass) override;
-    
     /**
         Adds a texture atlas definition from a stream. 
 
@@ -272,8 +263,6 @@ public:
             parameter will be filled only if it is not null. The system factory keeps a copy of this
             information in any case.
     */
-    bool addTexutreAtlasDefinition( const Ogre::String& filename, const TextureAtlasTablePtr& textureAtlasTable = TextureAtlasTablePtr());
-    /// @overload
     bool addTexutreAtlasDefinition( const DataStreamPtr& stream, const TextureAtlasTablePtr& textureAtlasTable = TextureAtlasTablePtr());
 
     /**

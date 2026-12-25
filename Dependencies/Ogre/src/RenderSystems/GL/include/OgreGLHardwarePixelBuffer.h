@@ -43,8 +43,6 @@ namespace Ogre {
         ~GLTextureBuffer();
         
         void bindToFramebuffer(uint32 attachment, uint32 zoffset) override;
-        /// @copydoc HardwarePixelBuffer::getRenderTarget
-        RenderTexture* getRenderTarget(size_t slice);
         /// Upload a box of pixels to this buffer on the card
         void upload(const PixelBox &data, const Box &dest) override;
         /// Download a box of pixels from the card
@@ -61,7 +59,7 @@ namespace Ogre {
     protected:
         /// Blitting implementation
         void blitFromTexture(GLTextureBuffer *src, const Box &srcBox, const Box &dstBox);
-        void _blitFromMemory(const PixelBox &src, const Box &dst);
+        bool needsConversion(PixelFormat format) override;
 
         // In case this is a texture level
         GLenum mTarget;
