@@ -94,7 +94,7 @@ EntryScene = {
         },
         SelectableReader = {
         },
-        SetFullscreen = {
+        AddObject = {
         },
         Selectable = {
             down = "ExitButton",
@@ -113,7 +113,9 @@ EntryScene = {
         },
         SelectableReader = {
         },
-        ExitGame = {
+        ChangeScene = {
+            path = "./Assets/Scenes/EntryScene2.lua",
+            name = "EntryScene2"
         },
         Selectable = {
             up = "FullscreenButton"

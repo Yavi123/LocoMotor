@@ -245,13 +245,9 @@ void LocoMotor::MeshRenderer::setMesh(const std::string& mesh) {
 	if (_mesh->getAllAnimationStates() != nullptr) {
 		Ogre::AnimationStateMap mapa = _mesh->getAllAnimationStates()->getAnimationStates();
 
-		std::cout << "ANIMATIONS LOADED : \n";
-
 		for (auto it = mapa.begin(); it != mapa.end(); it++) {
 			allAnimations.insert({ it->first, it->second });
-			std::cout << it->first << "\n";
 		}
-		std::cout << "\n";
 	}
 }
 

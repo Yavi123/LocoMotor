@@ -241,7 +241,7 @@ bool LocoMotor::Graphics::GraphicsManager::getFullscreen() const {
 	return _isFullscreen;
 }
 
-void LocoMotor::Graphics::GraphicsManager::deactivateScene(std::string name) {
+void LocoMotor::Graphics::GraphicsManager::destroyScene(std::string name) {
 	if (_scenes.count(name) == 0) {
 		std::cerr << "ERROR: No existe una escena con el nombre \"" << name << "\".\n";
 		return;
@@ -263,13 +263,6 @@ void LocoMotor::Graphics::GraphicsManager::deactivateScene(std::string name) {
 			return;
 		}
 	}
-}
-
-void LocoMotor::Graphics::GraphicsManager::destroyScene(std::string name) {
-	deactivateScene(name);
-
-	//_root->destroySceneManager(_scenes[name]);
-	//_scenes.erase(name);
 }
 
 void GraphicsManager::loadResources() {

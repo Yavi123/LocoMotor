@@ -73,34 +73,42 @@ void Selectable::setSelected() {
 
 void Selectable::actionUp() {
 	_actionsThisFrame = UP;
+	_gameObject->sendMessage("OnUp");
 }
 
 void Selectable::actionDown() {
 	_actionsThisFrame = DOWN;
+	_gameObject->sendMessage("OnDown");
 }
 
 void Selectable::actionLeft() {
 	_actionsThisFrame = LEFT;
+	_gameObject->sendMessage("OnLeft");
 }
 
 void Selectable::actionRight() {
 	_actionsThisFrame = RIGHT;
+	_gameObject->sendMessage("OnRight");
 }
 
 void Selectable::actionSubmit() {
 	_actionsThisFrame = SUBMIT;
+	_gameObject->sendMessage("OnSubmit");
 }
 
 void Selectable::actionCancel() {
 	_actionsThisFrame = CANCEL;
+	_gameObject->sendMessage("OnCancel");
 }
 
 void Selectable::actionSelected() {
     _actionsThisFrame = SELECTED;
+	_gameObject->sendMessage("OnSelect");
 }
 
 void Selectable::actionUnSelected() {
     _actionsThisFrame = DESELECTED;
+	_gameObject->sendMessage("OnDeselect");
 }
 
 void Selectable::resetAction() {

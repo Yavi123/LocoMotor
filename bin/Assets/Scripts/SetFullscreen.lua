@@ -4,10 +4,8 @@ function SetFullscreen:awake()
     self._selectable = self.gameObject:getSelectable()
 end
 
-function SetFullscreen:update(dt)
+function SetFullscreen:OnSubmit()
     
-    if (self._selectable.submitTriggered) then
-        Graphics.Instance.fullscreen = not Graphics.Instance.fullscreen
-    end
+    Graphics.Instance.fullscreen = not Graphics.Instance.fullscreen
 
 end

@@ -79,6 +79,9 @@ namespace LocoMotor {
 		/// @brief This method is automatically called the first frame this gameobject no longer 
 		/// collides with another gameobject
 		void OnCollisionExit(GameObject* other);
+
+		/// @brief Sends given message to all components
+		void sendMessage(const std::string& m);
 	private:
 		
 		std::unordered_map<std::string, Component*> _components;
@@ -86,6 +89,8 @@ namespace LocoMotor {
 		std::queue<LocoMotor::Component*> _toDisable;
 		std::queue<LocoMotor::Component*> _toStart;
 		std::queue<LocoMotor::Component*> _toDestroy;
+		std::queue<LocoMotor::Component*> _toDelete;
+
 		LocoMotor::Scene* _scene;
 		LocoMotor::Transform* _transform;
 		bool _active;
@@ -99,14 +104,19 @@ namespace LocoMotor {
 		void update(float dt);
 		/// @brief This method is called every fixed time step (16ms by default)
 		void fixedUpdate();
-		/// @brief This method is called every fixed time step (16ms by default)
-		void sendMessage(const std::string& m);
 		/// @brief This method sets the context (Scene) and the active state for the GameObject 
 		/// @param scene Scene which the GO belongs to
 		/// @param active Initial active state of the GameObject
 		void init(LocoMotor::Scene* scene, bool active);
 		/// @brief This method calls the awake method of this GameObject's components
 		void awake();
+
+		void clearComponents();
+
+		void markAllComponentsToDestroy();
+		void disableAllMarkedComponents();
+		void destroyAllMarkedComponents();
+		void deleteAllMarkedComponents();
 
 		bool hasToBeDestroyed();
 		void setToDestroy();

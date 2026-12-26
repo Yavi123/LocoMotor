@@ -23,15 +23,16 @@ NavigationSystem* NavigationSystem::GetInstance() {
 	return _instance;
 }
 
-void NavigationSystem::select(Selectable* s)
-{
-	if (_currentlySelected != nullptr)
-		_currentlySelected->actionUnSelected();
+void NavigationSystem::select(Selectable* s) {
+	if (_currentlySelected != nullptr) {
+		deSelect();
+	}
 	_currentlySelected = s;
 	_currentlySelected->actionSelected();
 }
 
 void NavigationSystem::deSelect() {
+	if (_currentlySelected == nullptr) return;
 	_currentlySelected->actionUnSelected();
 	_currentlySelected = nullptr;
 }

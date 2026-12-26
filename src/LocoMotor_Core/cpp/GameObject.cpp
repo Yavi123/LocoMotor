@@ -80,6 +80,7 @@ void LocoMotor::GameObject::removeComponents(const std::string& name) {
 	}
 	auto comps = _components.equal_range(name);
 	for (auto comp = comps.first; comp != comps.second; ++comp) {
+		_toDisable.push(comp->second);
 		_toDestroy.push(comp->second);
 	}
 	_components.erase(comps.first, comps.second);
@@ -92,68 +93,16 @@ LocoMotor::Component* LocoMotor::GameObject::getComponentByName(const std::strin
 	return _components[name];
 }
 
-LocoMotor::GameObject::GameObject(std::string name) : _components(), _toEnable(), _toDisable(), _toStart(), _toDestroy(), _scene(nullptr), _transform(nullptr), _active(true), _gobjName(name), shouldCallAwake(true) {}
+LocoMotor::GameObject::GameObject(std::string name) : _components(), _toEnable(), _toDisable(), _toStart(), _toDestroy(), _toDelete(), _scene(nullptr), _transform(nullptr), _active(true), _gobjName(name), shouldCallAwake(true) {}
 
 LocoMotor::GameObject::~GameObject() {
-	for (auto& pair : _components) {
-		Component* cmp = pair.second;
-		cmp->onDisable();
-		cmp->onDestroy();
-		delete cmp;
-		cmp = nullptr;
-		
-	}
-	_components.clear();
+	clearComponents();
 }
 
 void LocoMotor::GameObject::update(float dt) {
-
-	while (!_toDestroy.empty()) {
-		Component* cmp = _toDestroy.front();
-		try {
-			cmp->onDisable();
-		}
-		catch (const std::exception& ex) {
-			printError("onDisable", ex.what());
-		}
-		catch (const std::string& ex) {
-			printError("onDisable", ex);
-		}
-		catch (...) {
-			printError("onDisable", "non std exception :)");
-		}
-		//========
-		try {
-			cmp->onDestroy();
-		}
-		catch (const std::exception& ex) {
-			printError("onDestroy", ex.what());
-		}
-		catch (const std::string& ex) {
-			printError("onDestroy", ex);
-		}
-		catch (...) {
-			printError("onDestroy", "non std exception :)");
-		}
-		delete cmp;
-		_toDestroy.pop();
-	}
-	while (!_toDisable.empty()) {
-		Component* cmp = _toDisable.front();
-		try {
-			cmp->onDisable();
-		}
-		catch (const std::exception& ex) {
-			printError("onDisable", ex.what());
-		}
-		catch (const std::string& ex) {
-			printError("onDisable", ex);
-		}
-		catch (...) {
-			printError("onDisable", "non std exception :)");
-		}
-		_toDisable.pop();
-	}
+	disableAllMarkedComponents();
+	destroyAllMarkedComponents();
+	deleteAllMarkedComponents();
 	while (!_toStart.empty()) {
 		Component* cmp = _toStart.front();
 		try {
@@ -277,6 +226,84 @@ void LocoMotor::GameObject::awake() {
 		catch (...) {
 			printError("awake", "non std exception :)");
 		}
+	}
+}
+
+void LocoMotor::GameObject::clearComponents() {
+
+	markAllComponentsToDestroy();
+
+	disableAllMarkedComponents();
+	destroyAllMarkedComponents();
+	deleteAllMarkedComponents();
+}
+
+void LocoMotor::GameObject::markAllComponentsToDestroy() {
+	while (!_toDestroy.empty()) {
+		_toDestroy.pop();
+	}
+	while (!_toDisable.empty()) {
+		_toDisable.pop();
+	}
+	while (!_toStart.empty()) {
+		_toStart.pop();
+	}
+	while (!_toEnable.empty()) {
+		_toEnable.pop();
+	}
+
+	for (auto& comp : _components) {
+		_toDisable.push(comp.second);
+		_toDestroy.push(comp.second);
+	}
+
+	_components.clear();
+}
+
+void LocoMotor::GameObject::disableAllMarkedComponents() {
+	while (!_toDisable.empty()) {
+		Component* cmp = _toDisable.front();
+		try {
+			cmp->onDisable();
+		}
+		catch (const std::exception& ex) {
+			printError("onDisable", ex.what());
+		}
+		catch (const std::string& ex) {
+			printError("onDisable", ex);
+		}
+		catch (...) {
+			printError("onDisable", "non std exception :)");
+		}
+		_toDisable.pop();
+	}
+}
+
+void LocoMotor::GameObject::destroyAllMarkedComponents() {
+	while (!_toDestroy.empty()) {
+		Component* cmp = _toDestroy.front();
+		try {
+			cmp->onDestroy();
+		}
+		catch (const std::exception& ex) {
+			printError("onDestroy", ex.what());
+		}
+		catch (const std::string& ex) {
+			printError("onDestroy", ex);
+		}
+		catch (...) {
+			printError("onDestroy", "non std exception :)");
+		}
+		_toDelete.push(cmp);
+		_toDestroy.pop();
+	}
+}
+
+void LocoMotor::GameObject::deleteAllMarkedComponents() {
+	while (!_toDelete.empty()) {
+		Component* cmp = _toDelete.front();
+		delete cmp;
+		_toDelete.pop();
 	}
 }
 

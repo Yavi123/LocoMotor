@@ -9,12 +9,14 @@ function SelectableReader:awake()
     self._image:setImage(self._normalImage)
 end
 
-function SelectableReader:update(dt)
+function SelectableReader:OnSelect()
     
-    if (self._selectable.onSelected) then
-        self._image:setImage(self._selectedImage)
-    elseif (self._selectable.onDeselected) then
-        self._image:setImage(self._normalImage)
-    end
+    self._image:setImage(self._selectedImage)
+
+end
+
+function SelectableReader:OnDeselect()
+    
+    self._image:setImage(self._normalImage)
 
 end

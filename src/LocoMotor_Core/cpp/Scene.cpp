@@ -12,18 +12,12 @@
 using namespace LocoMotor;
 
 LocoMotor::Scene::Scene(std::string name) {
-	_name = name;;
+	_name = name;
 }
 
 Scene::~Scene() {
-	std::unordered_map<std::string, GameObject*>::const_iterator it;
-	for (it = _gameObjList.cbegin(); it != _gameObjList.end(); it = _gameObjList.erase(it)) {
-		delete it->second;
-	}
-	for (it = _gameObjBufferList.cbegin(); it != _gameObjBufferList.end(); it = _gameObjBufferList.erase(it)) {
-		delete it->second;
-	}
-	Graphics::GraphicsManager::GetInstance()->destroyScene(_name);
+	if (_isActiveScene)
+		destroy();
 }
 
 void Scene::update(float dt) {
@@ -33,7 +27,7 @@ void Scene::update(float dt) {
 	if (!_isActiveScene) {
 		return;
 	}
-	//End of loop, once all objects are Updated, add buffered objects
+	//Add buffered objects
 	for (auto& obj : _gameObjBufferList) {
 		_gameObjList.insert(obj);
 		obj.second->awake();
@@ -68,12 +62,6 @@ void LocoMotor::Scene::fixedUpdate() {
 	for (auto& obj : _gameObjList) {
 		obj.second->fixedUpdate();
 	}
-	//End of loop, once all objects are Updated, add buffered objects
-	for (auto& obj : _gameObjBufferList) {
-		_gameObjList.insert(obj);
-		obj.second->awake();
-	}
-	_gameObjBufferList.clear();
 }
 
 MOTOR_API void LocoMotor::Scene::sendMessage(const std::string& m)
@@ -85,12 +73,6 @@ MOTOR_API void LocoMotor::Scene::sendMessage(const std::string& m)
 	for (auto& obj : _gameObjList) {
 		obj.second->sendMessage(m);
 	}
-	//End of loop, once all objects are Updated, add buffered objects
-	for (auto& obj : _gameObjBufferList) {
-		_gameObjList.insert(obj);
-		obj.second->awake();
-	}
-	_gameObjBufferList.clear();
 }
 
 void Scene::render() {
@@ -129,11 +111,30 @@ void Scene::build() {
 void Scene::destroy() {
 	_isActiveScene = false;
 	std::unordered_map<std::string, GameObject*>::iterator it;
+	for (it = _gameObjList.begin(); it != _gameObjList.end(); ++it) {
+		it->second->markAllComponentsToDestroy();
+		it->second->disableAllMarkedComponents();
+		it->second->destroyAllMarkedComponents();
+	}
+	for (it = _gameObjList.begin(); it != _gameObjList.end(); ++it) {
+		it->second->deleteAllMarkedComponents();
+	}
 	for (it = _gameObjList.begin(); it != _gameObjList.end(); it = _gameObjList.erase(it)) {
 		delete it->second;
 	}
+	for (it = _gameObjBufferList.begin(); it != _gameObjBufferList.end(); ++it) {
+		it->second->markAllComponentsToDestroy();
+		it->second->disableAllMarkedComponents();
+		it->second->destroyAllMarkedComponents();
+	}
+	for (it = _gameObjBufferList.begin(); it != _gameObjBufferList.end(); ++it) {
+		it->second->deleteAllMarkedComponents();
+	}
+	for (it = _gameObjBufferList.begin(); it != _gameObjBufferList.end(); it = _gameObjBufferList.erase(it)) {
+		delete it->second;
+	}
 	_elapsedTime = 0.f;
-	Graphics::GraphicsManager::GetInstance()->deactivateScene(_name);
+	Graphics::GraphicsManager::GetInstance()->destroyScene(_name);
 }
 
 void Scene::initialize(const SceneMap& data) {
@@ -148,6 +149,7 @@ void LocoMotor::Scene::deleteGameObject(const std::string& name) {
 	#endif // DEBUG
 		return;
 	}
+	_gameObjList[name]->clearComponents();
 	delete _gameObjList[name];
 	_gameObjList.erase(name);
 }
